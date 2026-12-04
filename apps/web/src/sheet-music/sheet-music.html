@@ -5,6 +5,11 @@
       <p id="score-composer" hidden></p>
     </div>
     <div class="sheet-music__navigation" role="group" aria-label="Score navigation">
+      <button class="button button--primary button--small icon-button" id="score-play" type="button" aria-label="Play score" title="Play score">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path class="play-icon" d="M4 2.5 13 8l-9 5.5z"/><path class="pause-icon" d="M4 3h3v10H4zm5 0h3v10H9z"/>
+        </svg>
+      </button>
       <button class="button button--secondary button--small icon-button" id="score-first" type="button" aria-label="First notes" title="First notes">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v10m8-10-5 5 5 5"/></svg>
       </button>
@@ -27,6 +32,8 @@
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
     </button>
   </header>
+  <p id="score-audio-status" class="sheet-music__message" role="status" hidden></p>
+  <p class="sheet-music__message" id="practice-results" aria-label="Practice results" role="status" hidden></p>
   <div id="score-viewport" class="sheet-music__viewport" role="region" aria-label="Score preview" tabindex="0">
     <div id="score-window" class="sheet-music__window"></div>
   </div>
@@ -35,6 +42,7 @@
     <summary>Score warnings</summary>
     <ul></ul>
   </details>
+  <p class="sheet-music__message" id="rhythm-feedback" role="status" hidden></p>
 </section>
 
 <section class="played-staff" aria-labelledby="played-staff-title" hidden>
@@ -80,10 +88,30 @@
       <input type="checkbox" id="show-chords-scales">
       Show chords and scales
     </label>
+    <details id="recording-settings">
+      <summary>Performance recording</summary>
+      <div class="panel-dialog__actions">
+        <button type="button" class="button button--primary button--small" id="record-take">Record performance</button>
+        <button type="button" class="button button--secondary button--small" id="play-take">Play recording</button>
+        <button type="button" class="button button--secondary button--small" id="download-take">Download MIDI</button>
+      </div>
+      <p class="sheet-music__message" id="take-status" role="status"></p>
+    </details>
     <label class="sheet-music__option">
       <input type="checkbox" id="show-played-staff">
       Show played notes on a staff
     </label>
+    <details id="metronome-settings">
+      <summary>Metronome</summary>
+      <div class="panel-dialog__fields">
+        <div class="panel-dialog__row">
+          <label class="field">Tempo (BPM)<input class="field__select" id="beat-tempo" type="number" min="30" max="300" value="100"></label>
+          <label class="field">Beats per bar<input class="field__select" id="beat-count" type="number" min="1" max="12" value="4"></label>
+        </div>
+        <button id="metronome-toggle" class="button button--secondary button--small" type="button">Start metronome</button>
+        <p class="sheet-music__message" id="metronome-status" role="status" hidden></p>
+      </div>
+    </details>
     <h3>Score</h3>
     <div class="panel-dialog__row">
       <label class="field">
@@ -114,7 +142,25 @@
         <select class="field__select" id="score-staff" aria-label="Staff"></select>
       </label>
     </div>
+    <div class="panel-dialog__fields" id="playback-options" hidden>
+      <h3>Playback</h3>
+      <label class="field">
+        <span class="field__label">Playback speed</span>
+        <select id="score-speed" class="field__select">
+          <option value="0.25">25%</option><option value="0.5">50%</option><option value="0.75">75%</option>
+          <option value="1" selected>100% (score tempo)</option><option value="1.25">125%</option>
+          <option value="1.5">150%</option><option value="2">200%</option>
+        </select>
+      </label>
+      <label class="sheet-music__option"><input id="score-loop" type="checkbox">Loop bars</label>
+      <div class="panel-dialog__row" id="score-loop-bars" hidden>
+        <label class="field"><span class="field__label">From bar</span><select id="loop-from" class="field__select"></select></label>
+        <label class="field"><span class="field__label">Through bar</span><select id="loop-through" class="field__select"></select></label>
+      </div>
+    </div>
     <h3>Practice</h3>
+    <label class="sheet-music__option"><input type="checkbox" id="check-rhythm" aria-describedby="rhythm-description">Check rhythm</label>
+    <p class="sheet-music__message" id="rhythm-description">Your first correct note starts the clock. Play within 100 ms of the score tempo to be on time.</p>
     <label class="sheet-music__option">
       <input type="checkbox" id="learning-hints" aria-describedby="learning-hints-description">
       Learning hints
@@ -127,6 +173,7 @@
         <button class="button button--secondary button--small" id="practice-repeat" type="button" disabled>Repeat position</button>
       </div>
       <p class="sheet-music__message" id="score-expected"></p>
+      <p class="sheet-music__message" id="assessment-progress" aria-label="Session assessment" hidden></p>
       <p class="sheet-music__message sheet-music__message--notice" id="score-range-warning" hidden></p>
       <p class="sheet-music__message" id="practice-status"></p>
       <p class="sheet-music__message">Play the expected notes in any order to advance.</p>

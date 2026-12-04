@@ -20,7 +20,7 @@ export interface BluetoothMidiConnection {
 
 export async function connectBluetoothPiano(
   device: BluetoothDevice,
-  receive: (message: Uint8Array) => void,
+  receive: (message: Uint8Array, at: number) => void,
   onDisconnect: (reason?: string) => void,
   signal: AbortSignal,
 ): Promise<BluetoothMidiConnection> {
@@ -29,9 +29,9 @@ export async function connectBluetoothPiano(
   const input = createBluetoothMidiInput(receive);
   let characteristic: BluetoothRemoteGATTCharacteristic | undefined;
   const lifetime = new AbortController();
-  function notification(): void {
+  function notification(event: Event): void {
     const value = characteristic?.value;
-    if (!lifetime.signal.aborted && value) input.read(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    if (!lifetime.signal.aborted && value) input.read(new Uint8Array(value.buffer, value.byteOffset, value.byteLength), event.timeStamp);
   }
   function detach(): void {
     lifetime.abort();

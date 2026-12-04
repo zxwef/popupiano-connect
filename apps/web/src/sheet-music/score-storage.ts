@@ -5,12 +5,17 @@ interface SavedScore {
 
 interface ScoreSettings {
   keyRange: string;
+  checkRhythm?: boolean;
   scoreView: string;
   scoreZoom: string;
   learningHints: boolean;
   part: number;
   staff: number;
   position: number;
+  playbackSpeed?: string;
+  loopBars?: boolean;
+  loopFrom?: number;
+  loopThrough?: number;
 }
 
 let database: Promise<IDBDatabase> | undefined;

@@ -11,7 +11,7 @@ interface PianoSample {
   rate: number;
 }
 
-function audioContext(): AudioContext {
+export function audioContext(): AudioContext {
   if (!audio) {
     audio = new AudioContext();
     output = audio.createDynamicsCompressor();
@@ -77,14 +77,14 @@ function connectVoice(context: AudioContext, source: AudioScheduledSourceNode, a
     source.disconnect();
     envelope.disconnect();
   };
-  let released = false;
+  let releaseTime = Infinity;
   return (releaseAt = context.currentTime, fast = false) => {
-    if (released) return;
-    released = true;
-    const end = fast ? releaseAt : Math.max(releaseAt, at + 0.045);
+    const end = fast || releaseAt > context.currentTime ? releaseAt : Math.max(releaseAt, at + 0.045);
+    if (end >= releaseTime && !fast) return;
+    releaseTime = end;
     envelope.gain.cancelScheduledValues(end);
     envelope.gain.setTargetAtTime(0, end, fast ? 0.003 : 0.18);
-    source.stop(end + (fast ? 0.015 : 1.2));
+    source.stop(fast && end < at ? end : end + (fast ? 0.015 : 1.2));
   };
 }
 
@@ -94,7 +94,7 @@ function voice(context: AudioContext, sample: PianoSample, at: number, strength:
   source.playbackRate.value = sample.rate;
   const release = connectVoice(context, source, at, strength, offset > 0);
   source.start(at, offset);
-  return release;
+  return { source, release };
 }
 
 export function holdNote(note: number, velocity: number, onError: () => void): (fast?: boolean) => void {
@@ -109,12 +109,12 @@ export function holdNote(note: number, velocity: number, onError: () => void): (
   const buffer = decodedSamples.get(url);
   let release: ReturnType<typeof connectVoice>;
   if (buffer) {
-    release = voice(context, { buffer, rate }, at, strength);
+    release = voice(context, { buffer, rate }, at, strength).release;
   } else {
     const nearby = pianoSamples.filter(([pitch, url]) => Math.abs(pitch - note) <= 6 && decodedSamples.has(url));
     if (nearby.length) {
       const available = recordingFor(note, nearby);
-      release = voice(context, { buffer: decodedSamples.get(available.url)!, rate: available.rate }, at, strength);
+      release = voice(context, { buffer: decodedSamples.get(available.url)!, rate: available.rate }, at, strength).release;
     } else {
       // Even the first tap has an attack while the first nearby recording is loading.
       const attack = context.createOscillator();
@@ -128,7 +128,7 @@ export function holdNote(note: number, velocity: number, onError: () => void): (
       const now = context.currentTime;
       const offset = (now - at) * rate;
       release(now, true);
-      if (offset < buffer.duration) release = voice(context, { buffer, rate }, now, strength, offset);
+      if (offset < buffer.duration) release = voice(context, { buffer, rate }, now, strength, offset).release;
     }).catch(reportError);
   }
   return fast => {
@@ -148,6 +148,35 @@ export async function playNotes(notes: readonly number[], step = 0): Promise<voi
   const strength = step ? 0.42 : 0.5 / Math.sqrt(samples.length);
   samples.forEach((sample, index) => {
     const at = start + index * step;
-    voice(context, sample, at, strength)(at + (step || 0.65));
+    voice(context, sample, at, strength).release(at + (step || 0.65));
   });
+}
+
+export async function preparePianoPlayback(pitches: Iterable<number>) {
+  await enableSound();
+  const context = audio!;
+  const samples = new Map<number, PianoSample>();
+  await Promise.all([...new Set(pitches)].map(async pitch => {
+    const { url, rate } = recordingFor(pitch);
+    samples.set(pitch, { buffer: await loadSample(context, url), rate });
+  }));
+
+  const voices = new Set<ReturnType<typeof voice>>();
+  return {
+    get now() { return context.currentTime; },
+    play(pitch: number, at: number, duration: number, elapsed = 0, velocity?: number) {
+      const sample = samples.get(pitch)!;
+      const offset = elapsed * sample.rate;
+      if (offset >= sample.buffer.duration) return;
+      const strength = velocity === undefined ? 0.38 : 0.65 * (velocity / 127) ** 1.5;
+      const note = voice(context, sample, at, strength, offset);
+      voices.add(note);
+      note.source.addEventListener('ended', () => voices.delete(note), { once: true });
+      note.release(at + duration);
+    },
+    silence() {
+      for (const note of voices) note.release(context.currentTime, true);
+      voices.clear();
+    },
+  };
 }

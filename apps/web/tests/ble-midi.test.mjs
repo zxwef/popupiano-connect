@@ -73,6 +73,19 @@ test('a late packet does not shift the instrument clock for subsequent notes', t
   assert.deepEqual(events, [[60, 0], [62, 400], [64, 401], [65, 500]]);
 });
 
+test('reports instrument times when the event loop delivers several overdue messages together', t => {
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const input = createBluetoothMidiInput((message, at) => events.push([message[1], at]));
+  input.read(Uint8Array.from([0x80, 0x80, 0x90, 60, 90, 0x94, 64, 90, 0xda, 60, 0]));
+  now += 140;
+  t.mock.timers.tick(140);
+  input.read(Uint8Array.from([0x80, 0xe4, 0x80, 64, 0]));
+  assert.deepEqual(events, [[60, 100], [64, 120], [60, 190], [64, 200]]);
+});
+
 test('system messages preserve running status and fragmented SysEx never plays notes', () => {
   assert.deepEqual(messages(
     [0x80, 0x80, 0x90, 60, 64, 0x81, 0xf1, 1, 0x82, 60, 0, 0x83, 0xf0, 3, 0x20],

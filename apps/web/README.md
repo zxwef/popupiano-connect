@@ -25,7 +25,7 @@ For a direct wireless connection, turn on the keyboard and Bluetooth on the comp
 
 Keys and previews use 23 locally hosted Salamander Grand Piano recordings from the pinned Tone.js audio submodule. Each recording loads on first use. While it loads, a live key sounds immediately using a nearby cached recording or a synthesized tone. A held key blends into the recording at the elapsed playback position. [Recording credits and license](public/audio/piano/ATTRIBUTION.txt)
 
-**Light up notes** sends the palette and the pattern to the 29-key main module. **Individual note colors** lets you assign a color to each pitch class across octaves. **Turn off lights** sends lights-off frames to the main module and ExtraPiano. **SysEx commands** shows the current pattern as hexadecimal bytes.
+**Light up notes** applies a chord or scale across the selected key range. In the 53-key layout, the main piano and ExtraPiano each receive their own palette and key assignments. **Individual note colors** sets a color for each pitch class across octaves. **Turn off lights** clears both modules. **SysEx commands** shows the frames for the current layout. [53-key LED protocol](https://github.com/Goggs77/partykeys-protocol/blob/96e53e197a78b265e7748ede4c589e049f007cd3/docs/led-protocol.md)
 
 ## Preview the production build
 
@@ -42,11 +42,23 @@ Plain XML files use UTF-8 and can be up to 5 MiB. MXL archives can be up to 1 Mi
 
 Open **Settings** to select a part and staff and start practice. The virtual piano, computer keyboard, and selected PopuPiano input all work in practice. Play chord tones in any order. Rests and tie continuations pass automatically. Practice details, repeat, and pause are in **Settings**.
 
+Enable **Settings → Practice → Check rhythm** to compare attacks with the score tempo at the selected playback speed. The first correct note sets the start time. Each subsequent position shows how early or late you played, with a 100 ms tolerance. For a chord, timing uses the first correct tone. Rests and tempo changes are included. Pausing, moving the cursor or changing the staff resets the clock. Timing feedback leaves pitch-based advancement available throughout the exercise.
+
 Enable **Show played notes on a staff** in **Settings** to see the notes currently held on the virtual piano, computer keyboard, or MIDI input. The live staff sits above the keyboard and also works without a score.
 
-The default **With ExtraPiano (53 keys)** range covers the configured C1–B2 extension and the C3–E5 main module. Use **Key range** in **Settings** to select the 29-key layout. Enable **Learning hints** in **Settings** to show the score cursor and highlight the expected keys on the virtual keyboard. During practice, this option also lights the main module through the selected PopuPiano MIDI output. The extension MIDI range comes from the existing configuration and needs confirmation on the instrument. ExtraPiano gets virtual hints. Its individual color assignments need hardware verification.
+The default **With ExtraPiano (53 keys)** range covers C1–B2 on the extension and C3–E5 on the main module. Enable **Learning hints** in **Settings** to show the score cursor and highlight the expected notes on the virtual keyboard and connected piano during practice. Switching **Key range** to 29 keys clears active ExtraPiano lights.
 
-Practice follows written score order. For a part with a constant MusicXML transposition, it expects the sounding pitches. Export parts with staff-specific or changing transposition or octave doubling in concert pitch to practice them. Practice skips cue and grace notes. Expand ornaments in the score if you want to practice their individual notes. Positions with microtonal or unpitched notes can be skipped. Timewise MusicXML should be exported in partwise format. Future work includes timed playback, tempo control, and passage looping.
+Use **Play score** in the score toolbar to listen from the current position. Press the same button to pause or resume. All pitched parts play together on the sampled piano. Playback follows the written bars once, including rests, ties and tempo changes. The default tempo is 120 quarter notes per minute when the file has no tempo marking. Written repeats and navigation signs are played in page order. Grace notes, cue notes, microtones and unpitched percussion are skipped.
+
+Under **Settings → Playback**, change **Playback speed** to slow down or speed up without changing pitch. Enable **Loop bars** and select the first and last bars to repeat, inclusive. The app remembers these choices for each score. Selecting a bar or a note position pauses playback there. Starting practice also pauses playback.
+
+Practice follows written score order. For a part with a constant MusicXML transposition, it expects the sounding pitches. Export parts with staff-specific or changing transposition or octave doubling in concert pitch to practice them. Practice skips cue and grace notes. Expand ornaments in the score if you want to practice their individual notes. Positions with microtonal or unpitched notes can be skipped. Timewise MusicXML should be exported in partwise format.
+
+Open **Settings → Metronome** to choose 30–300 BPM and 1–12 beats per bar. The first beat is accented. Close Settings to play along. Use the toolbar button to stop the click. The browser remembers the tempo and meter.
+
+Open **Settings → Performance recording** and select **Record performance**. Play the on-screen piano, computer keys or a connected MIDI keyboard, then select **Stop recording** in the toolbar. In Settings, use **Play recording** to listen or **Download MIDI** to export the timing, pitches and velocities. The latest nonempty take is kept in this browser when storage is available.
+
+During practice, **Settings → Practice** shows note accuracy for the current session. The result counts correct notes, wrong attacks and remaining playable pitches in a position you explicitly skip. Rests and unplayable positions are excluded. Pausing preserves the result. Restarting practice or switching the part, staff or key range starts a new assessment.
 
 ## Test in a browser
 
@@ -57,7 +69,7 @@ npm.cmd run test:browser
 
 Set `POPUCONNECT_TEST_BROWSER_CHANNEL` to `msedge` if Microsoft Edge is already installed. The browser tests exercise the production build under `/PopuConnect/`, including local loading, SVG and cursor movement, practice input, and a mock MIDI device. For a manual check, try a longer score exported from your notation editor and navigate between systems at mobile and desktop widths.
 
-The Bluetooth tests use a simulated keyboard to exercise notes, practice, lighting, disconnection, and switching back to Web MIDI. To check a physical keyboard, unplug USB, use **Connect Bluetooth**, play one note on each module, then release both. Start practice with **Learning hints** and confirm the main module follows the score. Use **Turn off lights** to check both modules. Repeat over USB with **Connect MIDI** to compare the two routes.
+Direct Bluetooth connection has been confirmed on the user's PopuPiano. Color assignments on their 24-key magnetic extension still need a hardware check. Select the 53-key layout, light a scale with two individual note colors, and check both ends of the extension. Start practice with **Learning hints** and a bass note below C3, then use **Turn off lights** to check that both modules go dark. The browser suite exercises these commands with simulated ports.
 
 ## Deploy to GitHub Pages
 

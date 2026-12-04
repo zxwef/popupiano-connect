@@ -1,9 +1,11 @@
 import './styles.css';
+import { mountMetronome } from './metronome';
 import { chordNotes, chords, firstNote, lastNote, noteName, pitchClasses, scaleNotes, scales } from './music';
 import { lightsOffFrames, patternFrames, popuPianoPorts, sendFrames, type LightingOutput } from './lighting';
 import { chooseBluetoothPiano, connectBluetoothPiano, type BluetoothMidiConnection } from './bluetooth';
 import { waitForBrowser } from './browser-request';
 import { readNoteEvent } from './midi-input';
+import { mountRecorder } from './performance-recorder';
 import { enableSound, holdNote, playNotes } from './sound';
 import { mountSheetMusic } from './sheet-music/sheet-music';
 import { extraPianoNotes, mainPianoNotes } from './lighting';
@@ -68,23 +70,24 @@ function paintPressed(note: number): void {
   pianoKeys.get(note)?.classList.toggle('keyboard__key--playing', active);
 }
 
-function releaseKey(source: string, fast = false): void {
+function releaseKey(source: string, releasedAt: number, fast = false): void {
   const held = heldKeys.get(source);
   if (!held) return;
   heldKeys.delete(source);
+  recorder.release(source, releasedAt);
   held.release?.(fast);
   paintPressed(held.note);
   updatePlayedStaff();
 }
 
-function releaseKeys(prefix: string, fast = false): void {
+function releaseKeys(prefix: string, releasedAt: number, fast = false): void {
   for (const source of heldKeys.keys()) {
-    if (source.startsWith(prefix)) releaseKey(source, fast);
+    if (source.startsWith(prefix)) releaseKey(source, releasedAt, fast);
   }
 }
 
 function releaseMidiInput(): void {
-  releaseKeys('midi:', true);
+  releaseKeys('midi:', performance.now(), true);
 }
 
 function audioError(): void {
@@ -92,12 +95,13 @@ function audioError(): void {
   controls.audioStatus.hidden = false;
 }
 
-function pressKey(source: string, note: number, velocity: number, duration?: number): void {
+function pressKey(source: string, note: number, velocity: number, attackedAt: number, duration?: number): void {
   const newPress = duration !== undefined || heldKeys.get(source)?.note !== note;
-  releaseKey(source);
+  releaseKey(source, attackedAt);
   controls.audioStatus.hidden = true;
   const held: HeldKey = { note };
   heldKeys.set(source, held);
+  recorder.press(source, note, velocity, attackedAt);
   paintPressed(note);
   updatePlayedStaff();
   try {
@@ -107,10 +111,10 @@ function pressKey(source: string, note: number, velocity: number, duration?: num
   }
   if (duration !== undefined) {
     window.setTimeout(() => {
-      if (heldKeys.get(source) === held) releaseKey(source);
+      if (heldKeys.get(source) === held) releaseKey(source, attackedAt + duration);
     }, duration);
   }
-  if (newPress) sheetMusic.pressNote(note);
+  if (newPress) sheetMusic.pressNote(note, attackedAt);
 }
 
 function animateNote(note: number, duration = 280): void {
@@ -152,11 +156,14 @@ for (const note of extendedPianoNotes) {
   key.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     key.setPointerCapture(event.pointerId);
-    pressKey('pointer:' + event.pointerId, note, 94);
+    pressKey('pointer:' + event.pointerId, note, 94, event.timeStamp);
   });
-  key.addEventListener('lostpointercapture', event => releaseKey('pointer:' + event.pointerId));
+  const releasePointer = (event: PointerEvent) => releaseKey('pointer:' + event.pointerId, event.timeStamp);
+  key.addEventListener('pointerup', releasePointer);
+  key.addEventListener('pointercancel', releasePointer);
+  key.addEventListener('lostpointercapture', releasePointer);
   key.addEventListener('click', event => {
-    if (event.detail === 0) pressKey('button:' + note, note, 94, 180);
+    if (event.detail === 0) pressKey('button:' + note, note, 94, event.timeStamp, 180);
   });
   pianoKeys.set(note, key);
   controls.keyboard.append(key);
@@ -164,8 +171,10 @@ for (const note of extendedPianoNotes) {
 
 const keyboardRange = document.querySelector<HTMLParagraphElement>('.keyboard__range')!;
 const pianoOctaves = Array.from(controls.computerOctave.options);
+let extendedRange = false;
 
 function setKeyboardRange(extended: boolean): void {
+  extendedRange = extended;
   const notes = extended ? extendedPianoNotes : mainPianoNotes;
   const whiteCount = notes.filter(note => !blackClasses.has(note % 12)).length;
   let whiteKeys = 0;
@@ -192,6 +201,8 @@ function setKeyboardRange(extended: boolean): void {
 
 controls.keyboard.closest('.keyboard')!.after(controls.audioStatus);
 const sheetMusic = mountSheetMusic(pianoKeys, setKeyboardRange, renderPattern, selectedOutput);
+mountMetronome();
+const recorder = mountRecorder();
 
 function renderPattern(): void {
   if (!showChordsAndScales.checked || workbench.hasAttribute('data-score-open')) return;
@@ -221,7 +232,7 @@ function renderPattern(): void {
     key.classList.toggle('keyboard__key--selected', highlightedNotes.includes(note));
     key.style.setProperty('--note-color', noteColors.get(note % 12) ?? color);
   }
-  controls.sysex.textContent = patternFrames(highlightedNotes, color, noteColors)
+  controls.sysex.textContent = patternFrames(highlightedNotes, color, noteColors, extendedRange)
     .map(frame => frame.map(byte => byte.toString(16).toUpperCase().padStart(2, '0')).join(' ')).join('\n\n');
 }
 
@@ -266,12 +277,12 @@ document.addEventListener('keydown', event => {
   const note = Number(controls.computerOctave.value) + index;
   if (note > lastNote) return;
   event.preventDefault();
-  pressKey('pc:' + event.code, note, 94);
+  pressKey('pc:' + event.code, note, 94, event.timeStamp);
 });
-document.addEventListener('keyup', event => releaseKey('pc:' + event.code));
-window.addEventListener('blur', () => {
-  releaseKeys('pc:');
-  releaseKeys('pointer:');
+document.addEventListener('keyup', event => releaseKey('pc:' + event.code, event.timeStamp));
+window.addEventListener('blur', event => {
+  releaseKeys('pc:', event.timeStamp);
+  releaseKeys('pointer:', event.timeStamp);
 });
 
 function setColor(color: string): void {
@@ -362,13 +373,13 @@ function selectedOutput(): LightingOutput | undefined {
   return output ? popuPianoPorts([output])[0] : undefined;
 }
 
-function handleMidiMessage(data: ArrayLike<number> | null): void {
+function handleMidiMessage(data: ArrayLike<number> | null, at = performance.now()): void {
   const noteEvent = readNoteEvent(data);
   if (!noteEvent) return;
   const prefix = 'midi:' + noteEvent.channel + ':';
-  if (noteEvent.kind === 'releaseChannel') releaseKeys(prefix, data?.[1] === 120);
-  else if (noteEvent.kind === 'release') releaseKey(prefix + noteEvent.note);
-  else pressKey(prefix + noteEvent.note, noteEvent.note, noteEvent.velocity);
+  if (noteEvent.kind === 'releaseChannel') releaseKeys(prefix, at, data?.[1] === 120);
+  else if (noteEvent.kind === 'release') releaseKey(prefix + noteEvent.note, at);
+  else pressKey(prefix + noteEvent.note, noteEvent.note, noteEvent.velocity, at);
 }
 
 async function listenOn(input: MIDIInput | undefined): Promise<void> {
@@ -379,7 +390,7 @@ async function listenOn(input: MIDIInput | undefined): Promise<void> {
     old.onmidimessage = null;
     releaseMidiInput();
   }
-  if (input) input.onmidimessage = event => handleMidiMessage(event.data);
+  if (input) input.onmidimessage = event => handleMidiMessage(event.data, event.timeStamp);
   if (old) {
     await old.close().catch(() => {});
     // A timed-out switch can select the old input again while its close is still pending.
@@ -457,7 +468,7 @@ async function refreshOutputs(): Promise<boolean> {
     : outputs.length || inputs.length ? 'Select a MIDI port' : midiAccess ? 'PopuPiano not found' : 'MIDI disconnected';
   controls.midiStatus.classList.toggle('topbar__status--ready', !switchingTransport && Boolean(selected || inputPort || bluetooth));
   controls.lightsHint.textContent = selected
-    ? 'The pattern applies to the 29 main keys. Turn off lights also clears ExtraPiano.'
+    ? 'Light up notes applies the pattern to the selected key range.'
     : 'Turn on PopuPiano and connect it to the device running this browser.';
   updateMidiButtons();
   const [, lightsCleared] = await Promise.all([inputClosed, lightsUpdated]);
@@ -528,8 +539,8 @@ async function switchToBluetooth(device: BluetoothDevice, signal: AbortSignal): 
     }
   }
   connectionFeedback('Connecting to ' + (device.name || 'the selected keyboard') + '…');
-  return connectBluetoothPiano(device, data => {
-    if (bluetooth && !switchingTransport) handleMidiMessage(data);
+  return connectBluetoothPiano(device, (data, at) => {
+    if (bluetooth && !switchingTransport) handleMidiMessage(data, at);
   }, reason => {
     if (!bluetooth) return;
     bluetooth = undefined;
@@ -631,8 +642,9 @@ async function applyLights(frames: number[][]): Promise<void> {
   updateMidiButtons();
   showLightsStatus('');
   try {
-    await sendFrames(output, frames, controller.signal);
-    if (!controller.signal.aborted) showLightsStatus('Commands sent to the selected MIDI output.');
+    const sent = await sheetMusic.applyManualLights(output, frames, controller.signal);
+    if (!controller.signal.aborted) showLightsStatus(sent ? 'Commands sent to the selected MIDI output.'
+      : 'Could not send the lighting commands. Check the MIDI output and SysEx permission.');
   } catch {
     if (!controller.signal.aborted) showLightsStatus('Could not send the lighting commands. Check the MIDI output and SysEx permission.');
   } finally {
@@ -641,6 +653,6 @@ async function applyLights(frames: number[][]): Promise<void> {
   }
 }
 
-controls.apply.addEventListener('click', () => void applyLights(patternFrames(highlightedNotes, controls.customColor.value, noteColors)));
+controls.apply.addEventListener('click', () => void applyLights(patternFrames(highlightedNotes, controls.customColor.value, noteColors, extendedRange)));
 controls.off.addEventListener('click', () => void applyLights(lightsOffFrames()));
 setMode('chord');
