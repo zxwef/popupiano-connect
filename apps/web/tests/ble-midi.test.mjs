@@ -54,6 +54,38 @@ test('delivers chords together and preserves MIDI time across notifications and 
   assert.equal(events.length, 6);
 });
 
+test('a late packet does not shift the instrument clock for subsequent notes', t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const input = createBluetoothMidiInput(message => events.push([message[1], now]));
+  function note(timestamp, arrival, pitch) {
+    const delta = arrival - now;
+    now = arrival;
+    t.mock.timers.tick(delta);
+    input.read(Uint8Array.of(0x80 | (timestamp >> 7), 0x80 | (timestamp & 127), 0x90, pitch, 90));
+  }
+  note(0, 0, 60);
+  note(100, 400, 62);
+  note(400, 401, 64);
+  note(500, 500, 65);
+  assert.deepEqual(events, [[60, 0], [62, 400], [64, 401], [65, 500]]);
+});
+
+test('reports instrument times when the event loop delivers several overdue messages together', t => {
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const input = createBluetoothMidiInput((message, at) => events.push([message[1], at]));
+  input.read(Uint8Array.from([0x80, 0x80, 0x90, 60, 90, 0x94, 64, 90, 0xda, 60, 0]));
+  now += 140;
+  t.mock.timers.tick(140);
+  input.read(Uint8Array.from([0x80, 0xe4, 0x80, 64, 0]));
+  assert.deepEqual(events, [[60, 100], [64, 120], [60, 190], [64, 200]]);
+});
+
 test('system messages preserve running status and fragmented SysEx never plays notes', () => {
   assert.deepEqual(messages(
     [0x80, 0x80, 0x90, 60, 64, 0x81, 0xf1, 1, 0x82, 60, 0, 0x83, 0xf0, 3, 0x20],

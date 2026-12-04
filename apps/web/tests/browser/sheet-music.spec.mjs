@@ -396,10 +396,11 @@ test('toggles the score cursor and on-screen key hints without stopping practice
   await expect(page.getByRole('button', { name: 'Start practice' })).toBeVisible();
 });
 
-test('replaces a score with MXL and XML, selects a part, and reports invalid files', async ({ page }) => {
+test('replaces a score with MXL and XML, selects a part, and reports invalid files', async ({ page, baseURL }) => {
+  const appOrigin = new URL(baseURL).origin;
   const unexpectedRequests = [];
   page.on('request', request => {
-    if (!request.url().startsWith('http://127.0.0.1:4173/')) unexpectedRequests.push(request.url());
+    if (new URL(request.url()).origin !== appOrigin) unexpectedRequests.push(request.url());
   });
   await loadPracticeScore(page);
   await uploadScore(page, duetMxl);
@@ -441,6 +442,58 @@ test('replaces a score with MXL and XML, selects a part, and reports invalid fil
   }, source);
   await expect(page.getByRole('heading', { name: 'Practice Study' })).toBeVisible();
   expect(unexpectedRequests).toEqual([]);
+});
+
+test('opens a score with a substituted clef and still rejects a damaged note in the same file', async ({ page }) => {
+  await page.goto('./');
+  const source = readFileSync(practiceScore, 'utf8').replace('<sign>G</sign><line>2</line>', '<sign>none</sign>');
+  await uploadScore(page, { name: 'no-clef.xml', mimeType: 'application/xml', buffer: Buffer.from(source) });
+  const warnings = page.locator('#score-warnings');
+  await expect(page.getByRole('dialog', { name: 'Load MusicXML' })).toBeHidden();
+  await warnings.getByText('Score warnings').click();
+  await expect(warnings.getByText('Bar 1. Unsupported clef. Using default.')).toBeVisible();
+  await practiceAction(page, 'Start practice');
+  await page.keyboard.press('KeyA');
+  await expect(page.locator('#score-expected')).toContainText('C♯4');
+
+  const damaged = source.replace('<duration>1</duration>', '<duration>oops</duration>');
+  await uploadScore(page, { name: 'bad-note.xml', mimeType: 'application/xml', buffer: Buffer.from(damaged) });
+  await expect(page.locator('#score-file-status')).toContainText('Could not read bar 1. Invalid Note Duration.');
+  await expect(page.locator('#practice-toggle')).toHaveText('Pause practice');
+  await uploadScore(page, duetXml);
+  await expect(page.getByRole('heading', { name: 'Two Parts' })).toBeVisible();
+  await expect(warnings).toBeHidden();
+});
+
+test('skips rests in either direction and returns to playing after a native bar selection', async ({ page }) => {
+  await loadPracticeScore(page);
+  await selectSetting(page, 'Staff', { label: 'Upper staff' });
+  await practiceAction(page, 'Start practice');
+  const bar = page.getByRole('combobox', { name: 'Jump to bar' });
+  const expected = page.locator('#score-expected');
+  const preview = page.getByRole('region', { name: 'Score preview' });
+
+  await bar.click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(preview).toBeFocused();
+  await expect(expected).toHaveText('Expected notes: D4');
+  await page.getByRole('button', { name: 'Previous notes' }).click();
+  await expect(expected).toHaveText('Expected notes: C5');
+  await page.getByRole('button', { name: 'Next notes' }).click();
+  await expect(expected).toHaveText('Expected notes: D4');
+
+  await bar.focus();
+  await page.keyboard.press('Home');
+  await expect(bar).toBeFocused();
+  await expect(bar).toHaveValue('0');
+  await page.keyboard.press('ArrowDown');
+  await expect(bar).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(preview).toBeFocused();
+  await page.keyboard.press('KeyS');
+  await page.keyboard.press('KeyS');
+  await expect(expected).toContainText('Unavailable: A6');
 });
 
 test('skips a rest after a bar jump in practice and accepts separate virtual key activations', async ({ page }) => {
@@ -643,7 +696,7 @@ test('keeps pitched positions and the other staff playable when a note is unpitc
   await expect(page.locator('#score-expected')).toHaveText('Expected notes: C5');
 });
 
-test('uses the selected MIDI ports, ignores duplicate Note On, and clears only the main practice lights', async ({ page }) => {
+test('uses the selected MIDI ports, ignores duplicate Note On, and clears only the modules used for practice', async ({ page }) => {
   await page.addInitScript(() => {
     window.AudioContext = class {
       constructor() { throw new Error('Test audio is unavailable'); }
@@ -728,43 +781,129 @@ test('uses the selected MIDI ports, ignores duplicate Note On, and clears only t
   await expect.poll(async () => (await frames()).length).toBe(8);
   await send([0x90, 48, 90]);
   await expect(current).toHaveText('Expected notes: F2');
-  await expect.poll(async () => (await frames()).length).toBe(9);
+  await expect.poll(async () => (await frames()).length).toBe(11);
+  const lowerHint = (await frames()).slice(8).map(({ frame }) => frame);
+  expect(lowerHint[0][1]).toBe(3);
+  expect(lowerHint[1].slice(0, 5)).toEqual([0xf0, 4, 0x1e, 1, 1]);
+  expect(lowerHint[2][5 + (41 - 24) * 2]).toBe(1);
   await send([0x90, 41, 90]);
   await expect(heldNotes).toHaveCount(2);
   await expect(page.locator('#played-staff [data-note="41"]')).toHaveAttribute('data-clef', 'bass');
   await expect(page.locator('#practice-status')).toHaveText('Practice complete.');
-  expect(await frames()).toHaveLength(9);
+  await expect.poll(async () => (await frames()).length).toBe(12);
+  expect((await frames()).at(-1).frame.slice(0, 4)).toEqual([0xf0, 4, 0x20, 24]);
 
   await practiceAction(page, 'Restart practice');
-  await expect.poll(async () => (await frames()).length).toBe(11);
+  await expect.poll(async () => (await frames()).length).toBe(14);
   await page.evaluate(() => window.mockMidi.setOutputState('two', 'disconnected'));
   await practiceAction(page, 'Pause practice');
-  expect(await frames()).toHaveLength(11);
+  expect(await frames()).toHaveLength(14);
   await page.evaluate(() => window.mockMidi.setOutputState('two', 'connected'));
-  await expect.poll(async () => (await frames()).length).toBe(12);
+  await expect.poll(async () => (await frames()).length).toBe(15);
   const clear = (await frames()).at(-1);
   expect(clear.id).toBe('two');
   expect(clear.frame.slice(0, 4)).toEqual([0xf0, 3, 0x20, 29]);
   expect(clear.frame.slice(5, -1).filter((_, offset) => offset % 2 === 0)).toEqual(Array(29).fill(0));
 
   await practiceAction(page, 'Resume practice');
-  await expect.poll(async () => (await frames()).length).toBe(14);
+  await expect.poll(async () => (await frames()).length).toBe(17);
   await openSettings(page);
   await page.getByRole('checkbox', { name: 'Learning hints' }).uncheck();
   await expect(page.getByRole('button', { name: 'Pause practice' })).toBeVisible();
   await closeSettings(page);
   await expect.poll(async () => (await frames()).at(-1)).toEqual(clear);
-  expect(await frames()).toHaveLength(15);
+  expect(await frames()).toHaveLength(18);
   await page.getByLabel('MIDI input').selectOption('');
   await expect(heldNotes).toHaveCount(0);
 
   await openSettings(page);
   await page.getByLabel('Learning hints').check();
   await closeSettings(page);
-  await expect.poll(async () => (await frames()).length).toBe(17);
+  await expect.poll(async () => (await frames()).length).toBe(20);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Practice Study' })).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('test.lastMidiFrame')))).toEqual(clear);
   await page.getByRole('button', { name: 'Connect MIDI' }).click();
   await expect.poll(frames).toEqual([clear]);
+});
+
+test('clears ExtraPiano scales and mixed practice chords on range, output, and page changes', async ({ page }) => {
+  await page.addInitScript(() => {
+    const storageKey = 'popuconnect.practiceLightOutputs';
+    if (sessionStorage.getItem(storageKey) === null) {
+      sessionStorage.setItem(storageKey, JSON.stringify(['one']));
+    }
+    window.lightFrames = [];
+    const outputs = new Map(['one', 'two'].map(id => [id, {
+      id, name: 'PopuPiano ' + id, state: 'connected', async open() {},
+      send(frame) {
+        const entry = { id, frame: Array.from(frame) };
+        window.lightFrames.push(entry);
+        const all = JSON.parse(sessionStorage.getItem('test.allFrames') ?? '[]');
+        sessionStorage.setItem('test.allFrames', JSON.stringify([...all, entry]));
+      },
+    }]));
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({ inputs: new Map(), outputs }) });
+  });
+  const mainOff = [0xf0, 3, 0x20, 29];
+  const extraOff = [0xf0, 4, 0x20, 24];
+  const frames = () => page.evaluate(() => window.lightFrames);
+  function clearAddresses(entries) {
+    return entries.filter(({ frame }) => frame[2] === 0x20 &&
+      frame.slice(5, -1).every((byte, i) => i % 2 === 1 || byte === 0)).map(({ id, frame }) => [id, frame[1]]);
+  }
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Connect MIDI' }).click();
+  await expect.poll(async () => clearAddresses(await frames())).toEqual([['one', 3]]);
+  await page.getByLabel('MIDI output').selectOption('one');
+  await openSettings(page);
+  await page.getByLabel('Show chords and scales').check();
+  await closeSettings(page);
+  await page.getByRole('button', { name: 'Scale', exact: true }).click();
+  await page.getByText('Individual note colors', { exact: true }).click();
+  await page.getByLabel('C note color', { exact: true }).fill('#ff0000');
+  await page.getByRole('button', { name: 'Light up notes' }).click();
+  await expect(page.locator('#lights-status')).toContainText('Commands sent');
+  const scale = (await frames()).slice(1).map(({ frame }) => frame);
+  expect(scale.map(frame => frame.slice(1, 3))).toEqual([[3, 0x1e], [3, 0x20], [4, 0x1e], [4, 0x20]]);
+  expect(scale[2].slice(3, 8)).toEqual([2, 1, 127, 0, 0]);
+  expect(scale[3][5]).toBe(1);
+  expect(scale[3][5 + 12 * 2]).toBe(1);
+  expect(scale[3][5 + 23 * 2]).toBe(2);
+  await selectSetting(page, 'Key range', 'main');
+  await expect.poll(async () => clearAddresses(await frames())).toEqual([['one', 3], ['one', 4]]);
+  await expect(page.locator('#sysex')).not.toContainText('F0 04');
+  await selectSetting(page, 'Key range', 'extended');
+  await page.getByRole('button', { name: 'Light up notes' }).click();
+  await expect(page.locator('#lights-status')).toContainText('Commands sent');
+  await page.getByLabel('MIDI output').selectOption('two');
+  await expect.poll(async () => clearAddresses((await frames()).slice(-2))).toEqual([['one', 3], ['one', 4]]);
+  await page.getByRole('button', { name: 'Light up notes' }).click();
+  await expect(page.locator('#lights-status')).toContainText('Commands sent');
+  await page.reload();
+  const beforeReload = await page.evaluate(() => JSON.parse(sessionStorage.getItem('test.allFrames')));
+  expect(clearAddresses(beforeReload.slice(-2))).toEqual([['two', 3], ['two', 4]]);
+  await page.getByRole('button', { name: 'Connect MIDI' }).click();
+  await expect.poll(async () => clearAddresses(await frames())).toEqual([['two', 3], ['two', 4]]);
+  await page.getByLabel('MIDI output').selectOption('one');
+
+  const mixedChord = readFileSync(practiceScore, 'utf8').replace('<octave>3</octave>', '<octave>1</octave>');
+  await uploadScore(page, { name: 'mixed.musicxml', mimeType: 'application/xml', buffer: Buffer.from(mixedChord) });
+  await expect(page.getByRole('heading', { name: 'Practice Study' })).toBeVisible();
+  await openSettings(page);
+  await page.getByLabel('Learning hints').check();
+  await page.getByRole('button', { name: 'Start practice' }).click();
+  await page.keyboard.press('KeyA');
+  await expect.poll(async () => (await frames()).slice(-4).map(({ frame }) => frame.slice(1, 3)))
+    .toEqual([[3, 0x1e], [3, 0x20], [4, 0x1e], [4, 0x20]]);
+  expect((await frames()).at(-1).frame[5]).toBe(1);
+  await selectSetting(page, 'Key range', 'main');
+  await expect.poll(async () => clearAddresses(await frames())).toContainEqual(['one', 4]);
+  await selectSetting(page, 'Key range', 'extended');
+  await expect.poll(async () => (await frames()).at(-1).frame[5]).toBe(1);
+  await openSettings(page);
+  await page.getByLabel('Learning hints').uncheck();
+  await closeSettings(page);
+  await expect.poll(async () => clearAddresses((await frames()).slice(-2))).toEqual([['one', 3], ['one', 4]]);
+  expect((await frames()).slice(-2).map(({ frame }) => frame.slice(0, 4))).toEqual([mainOff, extraOff]);
 });

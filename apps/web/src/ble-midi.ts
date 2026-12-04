@@ -41,11 +41,12 @@ export function readBluetoothMidi(packet: Uint8Array, receive: (message: Uint8Ar
   }
 }
 
-export function createBluetoothMidiInput(receive: (message: Uint8Array) => void) {
+export function createBluetoothMidiInput(receive: (message: Uint8Array, at: number) => void) {
   const queue: { message: Uint8Array; at: number }[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let previousTimestamp: number | undefined;
-  let previousTime = 0;
+  let instrumentTime = 0;
+  let lastArrival = 0;
 
   function deliver(): void {
     timer = undefined;
@@ -55,25 +56,24 @@ export function createBluetoothMidiInput(receive: (message: Uint8Array) => void)
         timer = setTimeout(deliver, Math.ceil(delay));
         return;
       }
-      receive(queue.shift()!.message);
+      const { message, at } = queue.shift()!;
+      receive(message, at);
     }
   }
 
   return {
-    read(packet: Uint8Array): void {
-      const arrived = performance.now();
+    read(packet: Uint8Array, arrived = performance.now()): void {
       readBluetoothMidi(packet, (message, timestamp) => {
-        let at = Math.max(arrived, previousTime);
-        if (previousTimestamp !== undefined) {
-          const elapsed = (timestamp - previousTimestamp + clockPeriod) % clockPeriod;
-          // After a long silence or clock reset, the wrap count is ambiguous. Re-anchor on arrival.
-          if (arrived - previousTime < clockPeriod / 2 && elapsed < clockPeriod / 2) {
-            at = Math.max(at, previousTime + elapsed);
-          }
+        const elapsed = previousTimestamp === undefined ? 0 : (timestamp - previousTimestamp + clockPeriod) % clockPeriod;
+        // After silence or a clock reset, anchor the instrument clock to the notification again.
+        if (previousTimestamp === undefined || arrived - lastArrival >= clockPeriod / 2 || elapsed >= clockPeriod / 2) {
+          instrumentTime = arrived;
+        } else {
+          instrumentTime += elapsed;
         }
-        queue.push({ message, at });
+        queue.push({ message, at: instrumentTime });
         previousTimestamp = timestamp;
-        previousTime = at;
+        lastArrival = arrived;
       });
       if (timer === undefined) deliver();
     },
@@ -82,7 +82,6 @@ export function createBluetoothMidiInput(receive: (message: Uint8Array) => void)
       timer = undefined;
       queue.length = 0;
       previousTimestamp = undefined;
-      previousTime = 0;
     },
   };
 }

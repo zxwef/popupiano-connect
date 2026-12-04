@@ -23,6 +23,7 @@ async function mockConnections(page) {
         if (window.mock.writing) throw new Error('GATT write in progress');
         if (!device.gatt.connected) throw new Error('GATT disconnected');
         window.mock.writing = true;
+        if (window.mock.holdWrite) await new Promise(resolve => { window.mock.finishWrite = resolve; });
         await new Promise(resolve => setTimeout(resolve, 1));
         window.mock.packets.push([...packet]);
         window.mock.writing = false;
@@ -43,7 +44,14 @@ async function mockConnections(page) {
         device.dispatchEvent(new Event('gattserverdisconnected'));
       },
     };
-    const input = { id: 'in', name: 'PopuPiano', state: 'connected', async close() {} };
+    const input = {
+      id: 'in', name: 'PopuPiano', state: 'connected', connection: 'open',
+      async close() {
+        if (window.mock.holdClose) await new Promise(resolve => { window.mock.finishClose = resolve; });
+        this.connection = 'closed';
+      },
+      async open() { this.connection = 'open'; },
+    };
     const access = { inputs: new Map([['in', input]]), outputs: new Map() };
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => {
       if (window.mock.holdMidi) await new Promise(resolve => { window.mock.finishMidi = resolve; });
@@ -82,6 +90,26 @@ test('a stalled Bluetooth picker leaves Web MIDI available and ignores a late se
   await expect(page.locator('#connection-feedback')).toBeHidden();
 });
 
+test('accepts a slow Bluetooth selection and lets the user cancel or retry', async ({ page }) => {
+  await mockConnections(page);
+  await page.clock.install();
+  await page.goto('./');
+  const bluetooth = page.getByRole('button', { name: 'Connect Bluetooth', exact: true });
+  await page.evaluate(() => { window.mock.holdPicker = true; });
+  await bluetooth.click();
+  await page.clock.fastForward(31000);
+  await expect(page.locator('#connection-feedback')).toContainText('Still waiting for your selection');
+  await page.getByRole('button', { name: 'Cancel Bluetooth request' }).click();
+  await expect(bluetooth).toBeEnabled();
+  await page.evaluate(() => window.mock.finishPicker());
+  await expect(page.locator('#midi-status')).toHaveText('MIDI disconnected');
+
+  await bluetooth.click();
+  await page.clock.fastForward(60000);
+  await page.evaluate(() => window.mock.finishPicker());
+  await expect(page.locator('#midi-status')).toContainText('Bluetooth connected');
+});
+
 test('browser permission and Bluetooth setup time out and allow another attempt', async ({ page }) => {
   await mockConnections(page);
   await page.clock.install();
@@ -98,14 +126,7 @@ test('browser permission and Bluetooth setup time out and allow another attempt'
   await expect(feedback).toContainText('MIDI permission timed out');
   await expect(midi).toBeEnabled();
 
-  await page.evaluate(() => { window.mock.holdPicker = true; });
-  await bluetooth.click();
-  await expect(feedback).toContainText('Waiting for the browser');
-  await page.clock.fastForward(30000);
-  await expect(feedback).toContainText('picker did not respond');
-  await expect(bluetooth).toBeEnabled();
-
-  await page.evaluate(() => { window.mock.holdPicker = false; window.mock.holdSetup = true; });
+  await page.evaluate(() => { window.mock.holdSetup = true; });
   await bluetooth.click();
   await page.waitForFunction(() => Boolean(window.mock.finishSetup));
   await expect(feedback).toContainText('Connecting to PopuPiano');
@@ -119,11 +140,70 @@ test('browser permission and Bluetooth setup time out and allow another attempt'
   await expect(page.locator('#midi-status')).toContainText('Bluetooth connected');
   await page.evaluate(() => {
     window.mock.finishSetup();
-    window.mock.finishPicker();
     window.mock.finishMidi();
   });
   await expect(page.locator('#midi-status')).toContainText('Bluetooth connected');
   expect(await page.evaluate(() => window.mock.device.gatt.connected)).toBe(true);
+});
+
+test('recovers when the previous MIDI input stalls during a switch to Bluetooth', async ({ page }) => {
+  await mockConnections(page);
+  await page.clock.install();
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Connect MIDI' }).click();
+  await page.evaluate(() => { window.mock.holdClose = true; });
+  const bluetooth = page.getByRole('button', { name: 'Connect Bluetooth', exact: true });
+  await bluetooth.click();
+  await page.waitForFunction(() => Boolean(window.mock.finishClose));
+  await page.clock.fastForward(15001);
+  await expect(page.locator('#connection-feedback')).toContainText('connection timed out');
+  await expect(page.locator('#midi-status')).toHaveText('MIDI input selected');
+  await expect(bluetooth).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Refresh ports' })).toBeEnabled();
+  await page.evaluate(() => { window.mock.holdClose = false; window.mock.finishClose(); });
+  await page.waitForFunction(() => window.mock.input.connection === 'open' && !window.mock.device.gatt.connected);
+  await page.evaluate(() => window.mock.input.onmidimessage({ data: [0x90, 60, 94] }));
+  await expect(page.locator('.keyboard__key--playing')).toHaveAttribute('aria-label', 'C4');
+  await bluetooth.click();
+  await expect(page.locator('#midi-status')).toContainText('Bluetooth connected');
+});
+
+test('can disconnect during a stalled lighting write and use the next connection', async ({ page }) => {
+  await mockConnections(page);
+  await page.clock.install();
+  await page.goto('./');
+  const bluetooth = page.getByRole('button', { name: 'Connect Bluetooth', exact: true });
+  const lights = page.getByRole('button', { name: 'Turn off lights' });
+  await bluetooth.click();
+  await page.evaluate(() => { window.mock.holdWrite = true; });
+  await lights.click();
+  await page.waitForFunction(() => Boolean(window.mock.finishWrite));
+  await page.getByRole('button', { name: 'Disconnect Bluetooth' }).click();
+  await page.clock.fastForward(2100);
+  await expect(page.locator('#midi-status')).toHaveText('MIDI disconnected');
+  await expect(page.locator('#connection-feedback')).toContainText('lights may still be on');
+  await expect(page.getByRole('button', { name: 'Connect MIDI' })).toBeEnabled();
+  await bluetooth.click();
+  await expect(page.locator('#midi-status')).toContainText('Bluetooth connected');
+  await page.evaluate(() => { window.mock.holdWrite = false; window.mock.finishWrite(); });
+  await page.clock.runFor(30);
+  expect(await page.evaluate(() => window.mock.packets.length)).toBe(1);
+  await lights.click();
+  await expect(page.locator('#lights-status')).toContainText('Commands sent');
+});
+
+test('a stalled lighting write releases the Bluetooth connection on timeout', async ({ page }) => {
+  await mockConnections(page);
+  await page.clock.install();
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Connect Bluetooth', exact: true }).click();
+  await page.evaluate(() => { window.mock.holdWrite = true; });
+  await page.getByRole('button', { name: 'Turn off lights' }).click();
+  await page.waitForFunction(() => Boolean(window.mock.finishWrite));
+  await page.clock.fastForward(5000);
+  await expect(page.locator('#midi-status')).toHaveText('MIDI disconnected');
+  await expect(page.locator('#connection-feedback')).toContainText('stopped responding');
+  await expect(page.getByRole('button', { name: 'Connect MIDI' })).toBeEnabled();
 });
 
 test('Bluetooth notes play piano samples, advance practice and send ordered SysEx to both modules', async ({ page }) => {
@@ -193,6 +273,33 @@ test('keeps the warning visible if both attempts to clear the lights before disc
   expect(await page.evaluate(() => window.mock.failedWrites)).toBe(2);
   await expect(page.locator('#connection-feedback')).toContainText('lights may still be on');
   await expect(page.locator('#connection-feedback')).toBeVisible();
+});
+
+test('a stalled practice lights cleanup does not block reconnecting and lighting the next session', async ({ page }) => {
+  await mockConnections(page);
+  await page.clock.install();
+  await page.goto('./');
+  const bluetooth = page.getByRole('button', { name: 'Connect Bluetooth', exact: true });
+  await bluetooth.click();
+  await page.getByRole('button', { name: 'Load MusicXML' }).click();
+  await page.locator('#score-file').setInputFiles(duet);
+  await page.getByRole('heading', { name: 'Two Parts' }).waitFor();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByLabel('Learning hints').check();
+  await page.getByRole('button', { name: 'Start practice' }).click();
+  const packets = () => page.evaluate(() => window.mock.packets.length);
+  await expect.poll(packets).toBe(5);
+  await page.evaluate(() => { window.mock.holdWrite = true; });
+  await page.getByRole('button', { name: 'Disconnect Bluetooth' }).click();
+  await page.waitForFunction(() => Boolean(window.mock.finishWrite));
+  await page.clock.fastForward(2100);
+  await expect(page.locator('#connection-feedback')).toContainText('lights may still be on');
+  await expect(bluetooth).toBeEnabled();
+  await page.evaluate(() => { window.mock.holdWrite = false; window.mock.finishWrite(); });
+  await page.clock.runFor(30);
+  await bluetooth.click();
+  await expect(page.locator('#midi-status')).toContainText('Bluetooth connected');
+  await expect.poll(packets).toBe(11); // Five original packets, one late fragment, five new hint packets.
 });
 
 test('All Sound Off cancels pending recordings only on its MIDI channel', async ({ page }) => {

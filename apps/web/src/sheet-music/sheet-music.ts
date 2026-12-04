@@ -3,8 +3,11 @@ import { extraPianoNotes, mainPianoNotes, type LightingOutput } from '../lightin
 import { noteName } from '../music';
 import { applyPreference, rememberPreference } from '../preferences';
 import { matchNote } from './practice';
+import { PracticeAssessment } from './assessment';
 import { createPracticeLights } from './practice-lights';
 import { readScoreFile } from './score-file';
+import { buildPlaybackTimeline } from './playback-timeline';
+import { ScorePlayer } from './score-player';
 import { readLastScore, readScoreSettings, removeLastScore, scoreFileId, writeLastScore, writeScoreSettings } from './score-storage';
 import { expectedNotes, partNotes, preparePracticeNotes, readPracticeNoteFlags, scorePositions, type ScorePosition } from './score';
 import markup from './sheet-music.html?raw';
@@ -27,11 +30,20 @@ export function mountSheetMusic(
     openFullScore: document.querySelector<HTMLButtonElement>('#open-full-score')!,
     fullScore: document.querySelector<HTMLDialogElement>('#full-score-preview')!,
     panel: document.querySelector<HTMLElement>('#sheet-music')!,
+    play: document.querySelector<HTMLButtonElement>('#score-play')!,
+    audioStatus: document.querySelector<HTMLElement>('#score-audio-status')!,
+    playbackOptions: document.querySelector<HTMLElement>('#playback-options')!,
+    speed: document.querySelector<HTMLSelectElement>('#score-speed')!,
+    loop: document.querySelector<HTMLInputElement>('#score-loop')!,
+    loopBars: document.querySelector<HTMLElement>('#score-loop-bars')!,
+    loopFrom: document.querySelector<HTMLSelectElement>('#loop-from')!,
+    loopThrough: document.querySelector<HTMLSelectElement>('#loop-through')!,
     title: document.querySelector<HTMLHeadingElement>('#score-heading')!,
     composer: document.querySelector<HTMLParagraphElement>('#score-composer')!,
     file: document.querySelector<HTMLInputElement>('#score-file')!,
     drop: document.querySelector<HTMLLabelElement>('#score-drop')!,
     fileStatus: document.querySelector<HTMLParagraphElement>('#score-file-status')!,
+    warnings: document.querySelector<HTMLDetailsElement>('#score-warnings')!,
     partField: document.querySelector<HTMLLabelElement>('#score-part-field')!,
     part: document.querySelector<HTMLSelectElement>('#score-part')!,
     staffField: document.querySelector<HTMLLabelElement>('#score-staff-field')!,
@@ -52,6 +64,8 @@ export function mountSheetMusic(
     expected: document.querySelector<HTMLParagraphElement>('#score-expected')!,
     rangeWarning: document.querySelector<HTMLParagraphElement>('#score-range-warning')!,
     practiceStatus: document.querySelector<HTMLParagraphElement>('#practice-status')!,
+    checkRhythm: document.querySelector<HTMLInputElement>('#check-rhythm')!,
+    rhythmFeedback: document.querySelector<HTMLParagraphElement>('#rhythm-feedback')!,
     practiceFeedback: document.querySelector<HTMLParagraphElement>('#practice-feedback')!,
     learningHints: document.querySelector<HTMLInputElement>('#learning-hints')!,
     lightsStatus: document.querySelector<HTMLParagraphElement>('#practice-lighting-status')!,
@@ -61,6 +75,7 @@ export function mountSheetMusic(
   let scoreId: string | undefined;
   const restoreDefaults = [
     rememberPreference('keyRange', controls.range, () => !scoreId),
+    rememberPreference('checkRhythm', controls.checkRhythm, () => !scoreId),
     rememberPreference('scoreView', controls.layout, () => !scoreId),
     rememberPreference('scoreZoom', controls.zoom, () => !scoreId),
     rememberPreference('learningHints', controls.learningHints, () => !scoreId),
@@ -68,6 +83,8 @@ export function mountSheetMusic(
   let defaultZoom = Number(controls.zoom.value);
   let loadNumber = 0;
   let positions: ScorePosition[] = [];
+  let player: ScorePlayer | undefined;
+  let positionTimes: number[] = [];
   let noteFlags: ReturnType<typeof readPracticeNoteFlags> = new WeakMap();
   let transpositions = new Map<string, number | null>();
   let positionIndex = 0;
@@ -76,10 +93,25 @@ export function mountSheetMusic(
   let unitInPixels = 0;
   let practice: 'idle' | 'active' | 'paused' | 'finished' = 'idle';
   let current = { midi: [] as number[], unsupported: false };
+  let rhythmOriginMs: number | undefined;
   let playableNotes = new Set(mainPianoNotes);
   const matched = new Set<number>();
+  let assessment = new PracticeAssessment();
+  const results = document.querySelector<HTMLElement>('#practice-results')!;
+  const progress = document.querySelector<HTMLElement>('#assessment-progress')!;
+  function updateAssessment(): void {
+    progress.textContent = assessment.describe();
+    progress.hidden = practice === 'idle';
+    results.hidden = practice !== 'finished';
+    results.textContent = results.hidden ? '' : progress.textContent;
+  }
+  function assessSkippedPosition(): void {
+    if (!current.unsupported && current.midi.every(note => playableNotes.has(note))) {
+      assessment.skip(current.midi.length - matched.size);
+    }
+  }
   let lightingError = '';
-  const updateLights = createPracticeLights(message => {
+  const { updateLights, applyManualLights } = createPracticeLights(message => {
     lightingError = message;
     updateLightingStatus();
   });
@@ -99,7 +131,8 @@ export function mountSheetMusic(
 
   function outputChanged(outputs?: readonly LightingOutput[]): Promise<boolean> {
     const sendHints = practice === 'active' && !controls.panel.hidden && controls.learningHints.checked;
-    const flushed = updateLights(sendHints ? selectedOutput() : undefined, current.midi, outputs);
+    const notes = sendHints ? current.midi.filter(note => playableNotes.has(note)) : [];
+    const flushed = updateLights(selectedOutput(), notes, !display, controls.range.value === 'extended', outputs);
     updateLightingStatus();
     return flushed;
   }
@@ -177,6 +210,27 @@ export function mountSheetMusic(
     else if (right > bounds.right) keyboardViewport.scrollLeft += right - bounds.right + 8;
   }
 
+  function resetRhythm(): void {
+    rhythmOriginMs = undefined;
+    controls.rhythmFeedback.textContent = '';
+    controls.rhythmFeedback.hidden = true;
+  }
+
+  function checkAttack(attackedAt: number): void {
+    const scoreTime = positionTimes[positionIndex] * 1000 / Number(controls.speed.value);
+    let message: string;
+    if (rhythmOriginMs === undefined) {
+      rhythmOriginMs = attackedAt - scoreTime;
+      message = 'Rhythm clock started.';
+    } else {
+      const offset = Math.round(attackedAt - rhythmOriginMs - scoreTime);
+      const difference = offset === 0 ? '0 ms' : Math.abs(offset) + ' ms ' + (offset < 0 ? 'early' : 'late');
+      message = Math.abs(offset) <= 100 ? 'On time (' + difference + ').' : 'Rhythm: ' + difference + '.';
+    }
+    controls.rhythmFeedback.textContent = message;
+    controls.rhythmFeedback.hidden = false;
+  }
+
   function updateCursorVisibility(): void {
     if (display) {
       // Keep the cursor measurable so the score still follows the current position.
@@ -238,7 +292,7 @@ export function mountSheetMusic(
     positionIndex = index;
   }
 
-  function showPosition(): void {
+  function showPosition(save = true): void {
     if (!display || controls.panel.hidden || !drawnWidth) return;
     display.Cursor.show();
     updateCursorVisibility();
@@ -247,6 +301,7 @@ export function mountSheetMusic(
     current = notesAtCursor();
     showExpectedKeys(current.midi, true);
     const measure = positions[positionIndex].measure;
+    if (practice === 'active' && player?.state === 'paused') player.seek(positionTimes[positionIndex]);
     controls.measure.value = String(measure);
     controls.first.disabled = controls.previous.disabled = positionIndex === 0;
     const lastPosition = positionIndex === positions.length - 1;
@@ -267,6 +322,7 @@ export function mountSheetMusic(
       : 'No new notes at this position.';
     if (unavailable.length) controls.expected.textContent += ' · Unavailable: ' + unavailable.map(noteName).join(', ');
 
+    updateAssessment();
     const skip = lastPosition ? 'Choose Finish practice to skip this position.' : 'Use Next notes to continue.';
     if (practice === 'finished') setPracticeStatus('Practice complete.', false, true);
     else if (practice === 'paused') setPracticeStatus('Practice paused.');
@@ -282,25 +338,71 @@ export function mountSheetMusic(
     else if (matched.size) setPracticeStatus(matched.size + ' of ' + current.midi.length + ' notes matched.');
     else setPracticeStatus('Play the expected notes.');
     outputChanged();
-    saveSettings();
+    if (save) saveSettings();
+  }
+
+  function followPlayback(seconds: number): void {
+    let low = 0;
+    let high = positionTimes.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (positionTimes[mid] <= seconds) low = mid + 1;
+      else high = mid;
+    }
+    const index = Math.max(0, low - 1);
+    if (index === positionIndex || !display) return;
+    seek(index);
+    showPosition(false);
+  }
+
+  function showPlaybackState(error?: string): void {
+    const state = player?.state ?? 'paused';
+    const label = state === 'paused' ? 'Play score' : state === 'loading' ? 'Cancel playback' : 'Pause playback';
+    controls.play.title = label;
+    controls.play.setAttribute('aria-label', label);
+    controls.play.toggleAttribute('data-active', state !== 'paused');
+    const status = error ?? (state === 'loading' ? 'Loading piano recordings…' : '');
+    controls.audioStatus.textContent = status;
+    controls.audioStatus.hidden = !status;
+    if (state === 'paused') saveSettings();
+  }
+
+  function configurePlayback(): void {
+    controls.loopBars.hidden = !controls.loop.checked;
+    player?.configure(Number(controls.speed.value), controls.loop.checked,
+      controls.loopFrom.selectedIndex, controls.loopThrough.selectedIndex);
   }
 
   function saveSettings(): void {
     if (!scoreId) return;
     writeScoreSettings(scoreId, {
       keyRange: controls.range.value,
+      checkRhythm: controls.checkRhythm.checked,
       scoreView: controls.layout.value,
       scoreZoom: controls.zoom.value,
       learningHints: controls.learningHints.checked,
       part: controls.part.selectedIndex,
       staff: controls.staff.selectedIndex,
       position: positionIndex,
+      playbackSpeed: controls.speed.value,
+      loopBars: controls.loop.checked,
+      loopFrom: controls.loopFrom.selectedIndex,
+      loopThrough: controls.loopThrough.selectedIndex,
     });
   }
 
   function restoreSettings(settings: ReturnType<typeof readScoreSettings>): void {
+    controls.speed.value = '1';
+    controls.loop.checked = settings?.loopBars === true;
+    const lastBar = controls.loopThrough.length - 1;
+    const first = settings?.loopFrom ?? 0;
+    const last = settings?.loopThrough ?? lastBar;
+    controls.loopFrom.selectedIndex = Number.isInteger(first) && first >= 0 && first <= lastBar ? first : 0;
+    controls.loopThrough.selectedIndex = Number.isInteger(last) && last >= controls.loopFrom.selectedIndex && last <= lastBar ? last : lastBar;
     if (settings) {
+      applyPreference(controls.speed, settings.playbackSpeed);
       applyPreference(controls.range, settings.keyRange);
+      applyPreference(controls.checkRhythm, settings.checkRhythm);
       applyPreference(controls.layout, settings.scoreView);
       applyPreference(controls.zoom, settings.scoreZoom);
       applyPreference(controls.learningHints, settings.learningHints);
@@ -370,7 +472,14 @@ export function mountSheetMusic(
   }
 
   function clearScore(): void {
+    player?.pause();
+    player = undefined;
+    positionTimes = [];
+    controls.playbackOptions.hidden = true;
+    resetRhythm();
     practice = 'idle';
+    assessment = new PracticeAssessment();
+    updateAssessment();
     matched.clear();
     current = { midi: [], unsupported: false };
     positions = [];
@@ -439,16 +548,24 @@ export function mountSheetMusic(
       if (request !== loadNumber) return;
 
       const sheet = renderer.Sheet;
-      const problem = Object.entries(sheet.Errors).find(([, messages]) => messages.length);
-      if (problem) {
-        const [measure, messages] = problem;
-        throw new Error('Could not read bar ' + measure + '. ' + messages[0]);
+      const warnings: HTMLLIElement[] = [];
+      for (const [measure, messages] of Object.entries(sheet.Errors)) {
+        for (const message of new Set(messages)) {
+          // OSMD reports substitutions and parse errors together without a severity field.
+          if (!/(using|set to) default\.?$/i.test(message)) {
+            throw new Error('Could not read bar ' + measure + '. ' + message);
+          }
+          const warning = document.createElement('li');
+          warning.textContent = 'Bar ' + measure + '. ' + message;
+          warnings.push(warning);
+        }
       }
       const newPositions = scorePositions(sheet);
       if (!sheet.Instruments.length || !newPositions.length) {
         throw new Error('This score has no readable measures or notes.');
       }
       const newNoteFlags = readPracticeNoteFlags(sheet, practiceNotes.markers);
+      const timeline = buildPlaybackTimeline(sheet, xml);
       const settings = readScoreSettings(id);
       let preparedWidth = 0;
       if (display) {
@@ -476,17 +593,24 @@ export function mountSheetMusic(
       renderer = undefined;
       unitInPixels = osmd.unitInPixels;
       positions = newPositions;
+      positionTimes = positions.map(position => timeline.secondsAt(position.timestamp.RealValue));
+      player = new ScorePlayer(timeline, followPlayback, showPlaybackState);
       noteFlags = newNoteFlags;
       transpositions = practiceNotes.transpositions;
       controls.title.textContent = sheet.TitleString || file.name;
       controls.title.title = controls.title.textContent;
       controls.composer.textContent = sheet.ComposerString;
       controls.composer.hidden = !sheet.ComposerString;
+      controls.warnings.querySelector('ul')!.replaceChildren(...warnings);
+      controls.warnings.hidden = warnings.length === 0;
+      controls.warnings.open = false;
       controls.part.replaceChildren(...sheet.Instruments.map((part, index) => new Option(part.Name || 'Part ' + (index + 1))));
       controls.partField.hidden = sheet.Instruments.length < 2;
       const measures = sheet.SourceMeasures.map((measure, index) =>
         new Option(String(measure.getPrintedMeasureNumber()), String(index)));
       const availableMeasures = new Set(positions.map(position => position.measure));
+      controls.loopFrom.replaceChildren(...measures.map(option => new Option(option.text, option.value)));
+      controls.loopThrough.replaceChildren(...measures.map(option => new Option(option.text, option.value)));
       measures.forEach((option, index) => { option.disabled = !availableMeasures.has(index); });
       controls.measure.replaceChildren(...measures);
       controls.measureCount.textContent = '/ ' + sheet.SourceMeasures.length;
@@ -497,6 +621,11 @@ export function mountSheetMusic(
       for (const key of pianoKeys.values()) key.classList.remove('keyboard__key--selected');
       setFileStatus('');
       restoreSettings(settings);
+      controls.play.disabled = timeline.notes.length === 0;
+      controls.playbackOptions.hidden = controls.play.disabled;
+      configurePlayback();
+      player.seek(positionIndex === 0 ? 0 : positionTimes[positionIndex]);
+      showPlaybackState();
       updateRangeWarning();
       if (preparedWidth && preparedWidth === controls.viewport.clientWidth) {
         drawnWidth = preparedWidth;
@@ -525,35 +654,52 @@ export function mountSheetMusic(
 
   function navigate(index: number, byMeasure = false): void {
     if (!display || !positions[index]) return;
+    if (player && player.state !== 'paused') player.pause();
+    player?.seek(index === 0 ? 0 : positionTimes[index]);
+    if (practice === 'active' && index !== positionIndex) assessSkippedPosition();
     if (practice === 'finished') practice = 'idle';
+    const direction = !byMeasure && index < positionIndex ? -1 : 1;
+    resetRhythm();
     matched.clear();
     seek(index, byMeasure);
-    if (byMeasure && practice === 'active') skipEmptyPositions();
+    if (practice === 'active') skipEmptyPositions(direction);
     showPosition();
   }
 
-  function skipEmptyPositions(): void {
+  function skipEmptyPositions(direction: 1 | -1 = 1): void {
     while (true) {
       const expected = notesAtCursor();
       if (expected.midi.length || expected.unsupported) return;
-      if (positionIndex === positions.length - 1) {
+      // Going back into leading rests returns to the first note of the selected staff.
+      if (positionIndex === 0) direction = 1;
+      const next = positionIndex + direction;
+      if (next === positions.length) {
         practice = 'finished';
         return;
       }
-      seek(positionIndex + 1);
+      seek(next);
     }
   }
 
   function finishPractice(): void {
+    resetRhythm();
+    assessSkippedPosition();
     matched.clear();
     practice = 'finished';
     showPosition();
   }
 
-  function pressNote(note: number): void {
+  function pressNote(note: number, attackedAt: number): void {
     if (practice !== 'active' || current.unsupported || !current.midi.length ||
       current.midi.some(expected => !playableNotes.has(expected))) return;
+    const startsChord = matched.size === 0;
     const result = matchNote(current.midi, matched, note);
+    if (controls.checkRhythm.checked && (startsChord || rhythmOriginMs === undefined) &&
+      (result === 'matched' || result === 'complete')) checkAttack(attackedAt);
+    if (result === 'wrong') assessment.wrong++;
+    if (result === 'matched' || result === 'complete') assessment.correct++;
+    if (result === 'complete') assessment.completed++;
+    updateAssessment();
     if (result === 'wrong') {
       setPracticeStatus(noteName(note) + ' is incorrect here. Play the expected notes.', true);
     } else if (result === 'matched') {
@@ -572,6 +718,33 @@ export function mountSheetMusic(
   controls.openScore.addEventListener('click', () => controls.upload.showModal());
   controls.openSettings.addEventListener('click', () => controls.settings.showModal());
   controls.openFullScore.addEventListener('click', openFullScore);
+  controls.play.addEventListener('click', () => {
+    if (!player) return;
+    if (player.state !== 'paused') {
+      player.pause();
+      return;
+    }
+    if (practice === 'active') {
+      practice = 'paused';
+      resetRhythm();
+      matched.clear();
+      player.seek(positionTimes[positionIndex]);
+      showPosition();
+    }
+    void player.play();
+  });
+  for (const field of [controls.speed, controls.loop, controls.loopFrom, controls.loopThrough]) {
+    field.addEventListener('change', () => {
+      if (field === controls.speed) resetRhythm();
+      if (controls.loopFrom.selectedIndex > controls.loopThrough.selectedIndex) {
+        if (field === controls.loopFrom) controls.loopThrough.selectedIndex = controls.loopFrom.selectedIndex;
+        else controls.loopFrom.selectedIndex = controls.loopThrough.selectedIndex;
+      }
+      configurePlayback();
+      saveSettings();
+    });
+  }
+  window.addEventListener('pagehide', () => player?.pause());
   controls.fullScore.addEventListener('close', restoreInlineScore);
   controls.closeScore.addEventListener('click', async () => {
     const id = scoreId;
@@ -614,9 +787,22 @@ export function mountSheetMusic(
     if (practice === 'active' && positionIndex === positions.length - 1) finishPractice();
     else navigate(positionIndex + 1);
   });
+  // A closed native select fires change on each arrow or digit. Let the player finish choosing a bar.
+  let browsingBars = false;
+  controls.measure.addEventListener('keydown', event => {
+    if (practice !== 'active') return;
+    if (event.key === 'Enter' && browsingBars) {
+      event.preventDefault();
+      controls.viewport.focus({ preventScroll: true });
+    }
+    browsingBars = !event.altKey && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|\d)$/.test(event.key);
+  });
+  controls.measure.addEventListener('pointerdown', () => { browsingBars = false; });
+  controls.measure.addEventListener('blur', () => { browsingBars = false; });
   controls.measure.addEventListener('change', () => {
     const measure = Number(controls.measure.value);
     navigate(positions.findIndex(position => position.measure === measure), true);
+    if (practice === 'active' && !browsingBars) controls.viewport.focus({ preventScroll: true });
   });
   controls.zoom.addEventListener('change', () => {
     if (!scoreId) defaultZoom = Number(controls.zoom.value);
@@ -625,9 +811,17 @@ export function mountSheetMusic(
   controls.layout.addEventListener('change', () => showPosition());
   for (const field of [controls.part, controls.staff, controls.range]) {
     field.addEventListener('change', () => {
+      resetRhythm();
       if (field === controls.part) updateStaves();
       if (field === controls.range) updateKeyboard();
-      if (!display) return;
+      if (!display) {
+        if (field === controls.range) {
+          restorePattern();
+          outputChanged();
+        }
+        return;
+      }
+      assessment = new PracticeAssessment();
       if (practice === 'finished') practice = 'idle';
       matched.clear();
       updateRangeWarning();
@@ -637,6 +831,9 @@ export function mountSheetMusic(
   }
   controls.practice.addEventListener('click', () => {
     if (!display) return;
+    player?.pause();
+    resetRhythm();
+    if (practice === 'idle' || practice === 'finished') assessment = new PracticeAssessment();
     if (practice === 'active') practice = 'paused';
     else {
       if (practice === 'finished') {
@@ -659,6 +856,10 @@ export function mountSheetMusic(
     outputChanged();
     saveSettings();
   });
+  controls.checkRhythm.addEventListener('change', () => {
+    resetRhythm();
+    saveSettings();
+  });
   updateKeyboard();
   updateLightingStatus();
   new ResizeObserver(() => {
@@ -670,5 +871,5 @@ export function mountSheetMusic(
     // Local files can still be opened when browser storage is unavailable.
   });
 
-  return { pressNote, outputChanged, ready };
+  return { pressNote, outputChanged, applyManualLights, ready };
 }
