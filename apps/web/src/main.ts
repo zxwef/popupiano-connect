@@ -2,6 +2,7 @@ import './styles.css';
 import { chordNotes, chords, firstNote, lastNote, noteName, pitchClasses, scaleNotes, scales } from './music';
 import { lightsOffFrames, patternFrames, popuPianoPorts, sendFrames, type LightingOutput } from './lighting';
 import { chooseBluetoothPiano, connectBluetoothPiano, type BluetoothMidiConnection } from './bluetooth';
+import { waitForBrowser } from './browser-request';
 import { readNoteEvent } from './midi-input';
 import { enableSound, holdNote, playNotes } from './sound';
 import { mountSheetMusic } from './sheet-music/sheet-music';
@@ -47,13 +48,12 @@ let scheduledNotes: number[] = [];
 let highlightedNotes: number[] = [];
 let midiAccess: MIDIAccess | undefined;
 let bluetooth: BluetoothMidiConnection | undefined;
-let connectionBusy = false;
 let connectionPrompt: { transport: 'MIDI' | 'Bluetooth'; controller: AbortController } | undefined;
 let switchingTransport = false;
 let outputId = '';
 let inputId: string | undefined;
 let inputPort: MIDIInput | undefined;
-let sendInProgress = false;
+let manualLights: AbortController | undefined;
 const pianoKeys = new Map<number, HTMLButtonElement>();
 const playingTimers = new Map<number, number>();
 interface HeldKey { note: number; release?: (fast?: boolean) => void }
@@ -380,16 +380,21 @@ async function listenOn(input: MIDIInput | undefined): Promise<void> {
     releaseMidiInput();
   }
   if (input) input.onmidimessage = event => handleMidiMessage(event.data);
-  if (old) await old.close().catch(() => {});
+  if (old) {
+    await old.close().catch(() => {});
+    // A timed-out switch can select the old input again while its close is still pending.
+    if (inputPort === old && old.connection === 'closed') await old.open().catch(() => {});
+  }
 }
 
 function updateMidiButtons(): void {
   const canLight = Boolean(selectedOutput());
   workbench.toggleAttribute('data-lighting-output', canLight);
-  controls.apply.disabled = controls.off.disabled = sendInProgress || !canLight;
-  controls.connect.disabled = connectionBusy || Boolean(bluetooth) || connectionPrompt?.transport === 'MIDI';
-  controls.bluetooth.disabled = connectionBusy || sendInProgress || connectionPrompt?.transport === 'Bluetooth';
-  controls.bluetooth.textContent = bluetooth ? 'Disconnect Bluetooth' : 'Connect Bluetooth';
+  controls.apply.disabled = controls.off.disabled = Boolean(manualLights) || !canLight;
+  controls.connect.disabled = switchingTransport || Boolean(bluetooth) || connectionPrompt?.transport === 'MIDI';
+  controls.bluetooth.disabled = switchingTransport;
+  controls.bluetooth.textContent = connectionPrompt?.transport === 'Bluetooth' ? 'Cancel Bluetooth request'
+    : bluetooth ? 'Disconnect Bluetooth' : 'Connect Bluetooth';
 }
 
 function showLightsStatus(message: string): void {
@@ -400,25 +405,6 @@ function showLightsStatus(message: string): void {
 function connectionFeedback(message: string): void {
   controls.connectionFeedback.textContent = message;
   controls.connectionFeedback.hidden = !message;
-}
-
-async function waitForBrowser<T>(request: Promise<T>, milliseconds: number, signal?: AbortSignal): Promise<T> {
-  signal?.throwIfAborted();
-  let timer: number | undefined;
-  let cancel: (() => void) | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => reject(new DOMException('The browser did not respond in time.', 'TimeoutError')), milliseconds);
-    if (signal) {
-      cancel = () => reject(signal.reason);
-      signal.addEventListener('abort', cancel, { once: true });
-    }
-  });
-  try {
-    return await Promise.race([request, deadline]);
-  } finally {
-    window.clearTimeout(timer);
-    if (cancel) signal?.removeEventListener('abort', cancel);
-  }
 }
 
 async function requestBrowserAccess<T>(
@@ -479,7 +465,7 @@ async function refreshOutputs(): Promise<boolean> {
 }
 
 controls.connect.addEventListener('click', async () => {
-  if (connectionBusy || bluetooth || connectionPrompt?.transport === 'MIDI') return;
+  if (switchingTransport || bluetooth || connectionPrompt?.transport === 'MIDI') return;
   connectionFeedback('');
   if (!navigator.requestMIDIAccess) {
     controls.midiStatus.textContent = 'Web MIDI unavailable';
@@ -489,9 +475,10 @@ controls.connect.addEventListener('click', async () => {
   void enableSound().catch(audioError);
   try {
     if (!midiAccess) {
-      midiAccess = await requestBrowserAccess('MIDI', signal =>
-        waitForBrowser(navigator.requestMIDIAccess({ sysex: true }), 30000, signal));
-      if (!midiAccess) return;
+      const access = await requestBrowserAccess('MIDI', signal =>
+        waitForBrowser(navigator.requestMIDIAccess({ sysex: true }), { timeout: 30000, signal }));
+      if (!access) return;
+      midiAccess = access;
       midiAccess.onstatechange = () => {
         if (!bluetooth && !switchingTransport) void refreshOutputs();
       };
@@ -512,8 +499,73 @@ controls.connect.addEventListener('click', async () => {
   }
 });
 
+async function choosePiano(signal: AbortSignal): Promise<BluetoothDevice> {
+  const reminder = window.setTimeout(() => {
+    connectionFeedback('Still waiting for your selection. Choose PopuPiano in the Bluetooth picker or cancel the request.');
+  }, 30000);
+  try {
+    return await waitForBrowser(chooseBluetoothPiano(), { signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError' && !/disabled|blocked/i.test(error.message)) {
+      const availability = navigator.bluetooth.getAvailability?.();
+      if (availability && await waitForBrowser(availability, { timeout: 1500, signal }).catch(() => undefined) === false) {
+        throw new Error('The browser could not access a Bluetooth adapter. Check that Bluetooth is on.');
+      }
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(reminder);
+  }
+}
+
+async function switchToBluetooth(device: BluetoothDevice, signal: AbortSignal): Promise<BluetoothMidiConnection> {
+  await refreshOutputs();
+  signal.throwIfAborted();
+  for (const output of midiAccess?.outputs.values() ?? []) {
+    if (output.connection === 'open') {
+      await output.close();
+      signal.throwIfAborted();
+    }
+  }
+  connectionFeedback('Connecting to ' + (device.name || 'the selected keyboard') + '…');
+  return connectBluetoothPiano(device, data => {
+    if (bluetooth && !switchingTransport) handleMidiMessage(data);
+  }, reason => {
+    if (!bluetooth) return;
+    bluetooth = undefined;
+    manualLights?.abort();
+    releaseMidiInput();
+    connectionFeedback(reason ?? 'Bluetooth disconnected. Turn on the keyboard and select Connect Bluetooth to reconnect.');
+    void refreshOutputs();
+  }, signal);
+}
+
+async function disconnectBluetooth(connection: BluetoothMidiConnection, interruptedLights: boolean): Promise<void> {
+  let cleared = false;
+  try {
+    // Let queued SysEx finish and clear both modules if a manual command was interrupted.
+    const manualClear = interruptedLights && connection.output ? sendFrames(connection.output, lightsOffFrames()) : undefined;
+    const [practiceCleared] = await waitForBrowser(Promise.all([refreshOutputs(), manualClear]), { timeout: 2000 });
+    cleared = practiceCleared;
+    if (!cleared && bluetooth === connection) cleared = await waitForBrowser(refreshOutputs(), { timeout: 2000 });
+  } catch {
+    // Disconnect even if the device can no longer acknowledge its lights.
+  }
+  if (bluetooth !== connection) return;
+  connection.disconnect();
+  bluetooth = undefined;
+  if (!cleared) {
+    connectionFeedback('Bluetooth disconnected. The keyboard lights may still be on. Reconnect and select Turn off lights.');
+  }
+}
+
 controls.bluetooth.addEventListener('click', async () => {
-  if (connectionBusy || sendInProgress || connectionPrompt?.transport === 'Bluetooth') return;
+  if (switchingTransport) return;
+  if (connectionPrompt?.transport === 'Bluetooth') {
+    connectionPrompt.controller.abort();
+    connectionFeedback('Bluetooth request cancelled. Close the browser picker if it is still open.');
+    return;
+  }
   if (!navigator.bluetooth) {
     connectionFeedback('Direct Bluetooth requires Web Bluetooth. Open the site over HTTPS or localhost in Chrome or Edge with Bluetooth enabled.');
     return;
@@ -523,49 +575,20 @@ controls.bluetooth.addEventListener('click', async () => {
   let changingRoute = false;
   try {
     if (!bluetooth) {
-      device = await requestBrowserAccess('Bluetooth', async signal => {
-        try {
-          return await waitForBrowser(chooseBluetoothPiano(), 30000, signal);
-        } catch (error) {
-          if (!(error instanceof DOMException) || error.name !== 'NotFoundError' || /disabled|blocked/i.test(error.message)) throw error;
-          const availability = navigator.bluetooth.getAvailability?.();
-          if (availability && await waitForBrowser(availability, 1500, signal).catch(() => undefined) === false) {
-            throw new Error('The browser could not access a Bluetooth adapter. Check that Bluetooth is on in Windows.');
-          }
-          throw error;
-        }
-      });
+      device = await requestBrowserAccess('Bluetooth', choosePiano);
       if (!device) return;
     }
-    changingRoute = connectionBusy = true;
+    changingRoute = switchingTransport = true;
+    const interruptedLights = Boolean(manualLights);
+    manualLights?.abort();
     connectionFeedback('');
-    switchingTransport = true;
     releaseMidiInput();
-    const cleared = await refreshOutputs();
     if (bluetooth) {
-      const lightsCleared = cleared || await refreshOutputs();
-      bluetooth?.disconnect();
-      bluetooth = undefined;
-      if (!lightsCleared) {
-        connectionFeedback('Bluetooth disconnected. The practice lights may still be on. Reconnect and select Turn off lights.');
-      }
+      await disconnectBluetooth(bluetooth, interruptedLights);
     } else if (device) {
-      for (const output of midiAccess?.outputs.values() ?? []) {
-        if (output.connection === 'open') await output.close();
-      }
-      connectionFeedback('Connecting to ' + (device.name || 'the selected keyboard') + '…');
       const setup = new AbortController();
-      const connection = connectBluetoothPiano(device, data => {
-        if (bluetooth && !switchingTransport) handleMidiMessage(data);
-      }, () => {
-        if (!bluetooth) return;
-        bluetooth = undefined;
-        releaseMidiInput();
-        connectionFeedback('Bluetooth disconnected. Turn on the keyboard and select Connect Bluetooth to reconnect.');
-        void refreshOutputs();
-      }, setup.signal);
       try {
-        bluetooth = await waitForBrowser(connection, 15000);
+        bluetooth = await waitForBrowser(switchToBluetooth(device, setup.signal), { timeout: 15000 });
         connectionFeedback('');
       } catch (error) {
         setup.abort();
@@ -574,9 +597,7 @@ controls.bluetooth.addEventListener('click', async () => {
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'TimeoutError') {
-      connectionFeedback(device
-        ? 'Bluetooth connection timed out. Turn the keyboard off and back on, then try again.'
-        : 'The Bluetooth device picker did not respond. Close any pending browser prompt and try again.');
+      connectionFeedback('Bluetooth connection timed out. Check the keyboard and try again, or use Connect MIDI.');
     } else if (!device && error instanceof DOMException && error.name === 'NotFoundError') {
       connectionFeedback(/disabled|blocked/i.test(error.message)
         ? 'Web Bluetooth is disabled or blocked in this browser. Try Chrome or Edge.'
@@ -588,7 +609,6 @@ controls.bluetooth.addEventListener('click', async () => {
   } finally {
     if (changingRoute) {
       switchingTransport = false;
-      connectionBusy = false;
       void refreshOutputs();
     }
   }
@@ -605,17 +625,18 @@ controls.input.addEventListener('change', () => {
 
 async function applyLights(frames: number[][]): Promise<void> {
   const output = selectedOutput();
-  if (!output || sendInProgress) return;
-  sendInProgress = true;
+  if (!output || manualLights) return;
+  const controller = new AbortController();
+  manualLights = controller;
   updateMidiButtons();
   showLightsStatus('');
   try {
-    await sendFrames(output, frames);
-    showLightsStatus('Commands sent to the selected MIDI output.');
+    await sendFrames(output, frames, controller.signal);
+    if (!controller.signal.aborted) showLightsStatus('Commands sent to the selected MIDI output.');
   } catch {
-    showLightsStatus('Could not send the lighting commands. Check the MIDI output and SysEx permission.');
+    if (!controller.signal.aborted) showLightsStatus('Could not send the lighting commands. Check the MIDI output and SysEx permission.');
   } finally {
-    sendInProgress = false;
+    manualLights = undefined;
     updateMidiButtons();
   }
 }

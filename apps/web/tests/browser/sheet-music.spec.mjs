@@ -396,10 +396,11 @@ test('toggles the score cursor and on-screen key hints without stopping practice
   await expect(page.getByRole('button', { name: 'Start practice' })).toBeVisible();
 });
 
-test('replaces a score with MXL and XML, selects a part, and reports invalid files', async ({ page }) => {
+test('replaces a score with MXL and XML, selects a part, and reports invalid files', async ({ page, baseURL }) => {
+  const appOrigin = new URL(baseURL).origin;
   const unexpectedRequests = [];
   page.on('request', request => {
-    if (!request.url().startsWith('http://127.0.0.1:4173/')) unexpectedRequests.push(request.url());
+    if (new URL(request.url()).origin !== appOrigin) unexpectedRequests.push(request.url());
   });
   await loadPracticeScore(page);
   await uploadScore(page, duetMxl);
@@ -441,6 +442,58 @@ test('replaces a score with MXL and XML, selects a part, and reports invalid fil
   }, source);
   await expect(page.getByRole('heading', { name: 'Practice Study' })).toBeVisible();
   expect(unexpectedRequests).toEqual([]);
+});
+
+test('opens a score with a substituted clef and still rejects a damaged note in the same file', async ({ page }) => {
+  await page.goto('./');
+  const source = readFileSync(practiceScore, 'utf8').replace('<sign>G</sign><line>2</line>', '<sign>none</sign>');
+  await uploadScore(page, { name: 'no-clef.xml', mimeType: 'application/xml', buffer: Buffer.from(source) });
+  const warnings = page.locator('#score-warnings');
+  await expect(page.getByRole('dialog', { name: 'Load MusicXML' })).toBeHidden();
+  await warnings.getByText('Score warnings').click();
+  await expect(warnings.getByText('Bar 1. Unsupported clef. Using default.')).toBeVisible();
+  await practiceAction(page, 'Start practice');
+  await page.keyboard.press('KeyA');
+  await expect(page.locator('#score-expected')).toContainText('C♯4');
+
+  const damaged = source.replace('<duration>1</duration>', '<duration>oops</duration>');
+  await uploadScore(page, { name: 'bad-note.xml', mimeType: 'application/xml', buffer: Buffer.from(damaged) });
+  await expect(page.locator('#score-file-status')).toContainText('Could not read bar 1. Invalid Note Duration.');
+  await expect(page.locator('#practice-toggle')).toHaveText('Pause practice');
+  await uploadScore(page, duetXml);
+  await expect(page.getByRole('heading', { name: 'Two Parts' })).toBeVisible();
+  await expect(warnings).toBeHidden();
+});
+
+test('skips rests in either direction and returns to playing after a native bar selection', async ({ page }) => {
+  await loadPracticeScore(page);
+  await selectSetting(page, 'Staff', { label: 'Upper staff' });
+  await practiceAction(page, 'Start practice');
+  const bar = page.getByRole('combobox', { name: 'Jump to bar' });
+  const expected = page.locator('#score-expected');
+  const preview = page.getByRole('region', { name: 'Score preview' });
+
+  await bar.click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(preview).toBeFocused();
+  await expect(expected).toHaveText('Expected notes: D4');
+  await page.getByRole('button', { name: 'Previous notes' }).click();
+  await expect(expected).toHaveText('Expected notes: C5');
+  await page.getByRole('button', { name: 'Next notes' }).click();
+  await expect(expected).toHaveText('Expected notes: D4');
+
+  await bar.focus();
+  await page.keyboard.press('Home');
+  await expect(bar).toBeFocused();
+  await expect(bar).toHaveValue('0');
+  await page.keyboard.press('ArrowDown');
+  await expect(bar).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(preview).toBeFocused();
+  await page.keyboard.press('KeyS');
+  await page.keyboard.press('KeyS');
+  await expect(expected).toContainText('Unavailable: A6');
 });
 
 test('skips a rest after a bar jump in practice and accepts separate virtual key activations', async ({ page }) => {

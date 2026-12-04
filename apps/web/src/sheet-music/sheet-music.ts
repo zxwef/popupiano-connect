@@ -32,6 +32,7 @@ export function mountSheetMusic(
     file: document.querySelector<HTMLInputElement>('#score-file')!,
     drop: document.querySelector<HTMLLabelElement>('#score-drop')!,
     fileStatus: document.querySelector<HTMLParagraphElement>('#score-file-status')!,
+    warnings: document.querySelector<HTMLDetailsElement>('#score-warnings')!,
     partField: document.querySelector<HTMLLabelElement>('#score-part-field')!,
     part: document.querySelector<HTMLSelectElement>('#score-part')!,
     staffField: document.querySelector<HTMLLabelElement>('#score-staff-field')!,
@@ -439,10 +440,17 @@ export function mountSheetMusic(
       if (request !== loadNumber) return;
 
       const sheet = renderer.Sheet;
-      const problem = Object.entries(sheet.Errors).find(([, messages]) => messages.length);
-      if (problem) {
-        const [measure, messages] = problem;
-        throw new Error('Could not read bar ' + measure + '. ' + messages[0]);
+      const warnings: HTMLLIElement[] = [];
+      for (const [measure, messages] of Object.entries(sheet.Errors)) {
+        for (const message of new Set(messages)) {
+          // OSMD reports substitutions and parse errors together without a severity field.
+          if (!/(using|set to) default\.?$/i.test(message)) {
+            throw new Error('Could not read bar ' + measure + '. ' + message);
+          }
+          const warning = document.createElement('li');
+          warning.textContent = 'Bar ' + measure + '. ' + message;
+          warnings.push(warning);
+        }
       }
       const newPositions = scorePositions(sheet);
       if (!sheet.Instruments.length || !newPositions.length) {
@@ -482,6 +490,9 @@ export function mountSheetMusic(
       controls.title.title = controls.title.textContent;
       controls.composer.textContent = sheet.ComposerString;
       controls.composer.hidden = !sheet.ComposerString;
+      controls.warnings.querySelector('ul')!.replaceChildren(...warnings);
+      controls.warnings.hidden = warnings.length === 0;
+      controls.warnings.open = false;
       controls.part.replaceChildren(...sheet.Instruments.map((part, index) => new Option(part.Name || 'Part ' + (index + 1))));
       controls.partField.hidden = sheet.Instruments.length < 2;
       const measures = sheet.SourceMeasures.map((measure, index) =>
@@ -526,21 +537,25 @@ export function mountSheetMusic(
   function navigate(index: number, byMeasure = false): void {
     if (!display || !positions[index]) return;
     if (practice === 'finished') practice = 'idle';
+    const direction = !byMeasure && index < positionIndex ? -1 : 1;
     matched.clear();
     seek(index, byMeasure);
-    if (byMeasure && practice === 'active') skipEmptyPositions();
+    if (practice === 'active') skipEmptyPositions(direction);
     showPosition();
   }
 
-  function skipEmptyPositions(): void {
+  function skipEmptyPositions(direction: 1 | -1 = 1): void {
     while (true) {
       const expected = notesAtCursor();
       if (expected.midi.length || expected.unsupported) return;
-      if (positionIndex === positions.length - 1) {
+      // Going back into leading rests returns to the first note of the selected staff.
+      if (positionIndex === 0) direction = 1;
+      const next = positionIndex + direction;
+      if (next === positions.length) {
         practice = 'finished';
         return;
       }
-      seek(positionIndex + 1);
+      seek(next);
     }
   }
 
@@ -614,9 +629,22 @@ export function mountSheetMusic(
     if (practice === 'active' && positionIndex === positions.length - 1) finishPractice();
     else navigate(positionIndex + 1);
   });
+  // A closed native select fires change on each arrow or digit. Let the player finish choosing a bar.
+  let browsingBars = false;
+  controls.measure.addEventListener('keydown', event => {
+    if (practice !== 'active') return;
+    if (event.key === 'Enter' && browsingBars) {
+      event.preventDefault();
+      controls.viewport.focus({ preventScroll: true });
+    }
+    browsingBars = !event.altKey && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|\d)$/.test(event.key);
+  });
+  controls.measure.addEventListener('pointerdown', () => { browsingBars = false; });
+  controls.measure.addEventListener('blur', () => { browsingBars = false; });
   controls.measure.addEventListener('change', () => {
     const measure = Number(controls.measure.value);
     navigate(positions.findIndex(position => position.measure === measure), true);
+    if (practice === 'active' && !browsingBars) controls.viewport.focus({ preventScroll: true });
   });
   controls.zoom.addEventListener('change', () => {
     if (!scoreId) defaultZoom = Number(controls.zoom.value);

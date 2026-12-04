@@ -45,7 +45,8 @@ export function createBluetoothMidiInput(receive: (message: Uint8Array) => void)
   const queue: { message: Uint8Array; at: number }[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let previousTimestamp: number | undefined;
-  let previousTime = 0;
+  let instrumentTime = 0;
+  let lastArrival = 0;
 
   function deliver(): void {
     timer = undefined;
@@ -63,17 +64,16 @@ export function createBluetoothMidiInput(receive: (message: Uint8Array) => void)
     read(packet: Uint8Array): void {
       const arrived = performance.now();
       readBluetoothMidi(packet, (message, timestamp) => {
-        let at = Math.max(arrived, previousTime);
-        if (previousTimestamp !== undefined) {
-          const elapsed = (timestamp - previousTimestamp + clockPeriod) % clockPeriod;
-          // After a long silence or clock reset, the wrap count is ambiguous. Re-anchor on arrival.
-          if (arrived - previousTime < clockPeriod / 2 && elapsed < clockPeriod / 2) {
-            at = Math.max(at, previousTime + elapsed);
-          }
+        const elapsed = previousTimestamp === undefined ? 0 : (timestamp - previousTimestamp + clockPeriod) % clockPeriod;
+        // Re-anchor after silence or a clock reset. Normal delivery jitter only affects this event.
+        if (previousTimestamp === undefined || arrived - lastArrival >= clockPeriod / 2 || elapsed >= clockPeriod / 2) {
+          instrumentTime = arrived;
+        } else {
+          instrumentTime += elapsed;
         }
-        queue.push({ message, at });
+        queue.push({ message, at: Math.max(arrived, instrumentTime) });
         previousTimestamp = timestamp;
-        previousTime = at;
+        lastArrival = arrived;
       });
       if (timer === undefined) deliver();
     },
@@ -82,7 +82,6 @@ export function createBluetoothMidiInput(receive: (message: Uint8Array) => void)
       timer = undefined;
       queue.length = 0;
       previousTimestamp = undefined;
-      previousTime = 0;
     },
   };
 }

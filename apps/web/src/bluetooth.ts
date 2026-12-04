@@ -1,4 +1,5 @@
 import { bluetoothSysExPackets, createBluetoothMidiInput } from './ble-midi';
+import { waitForBrowser } from './browser-request';
 import { isPopuPiano, type BluetoothLightingOutput } from './lighting';
 
 const midiService = '03b80e5a-ede8-4b33-a751-6ce34ec4c700';
@@ -20,20 +21,20 @@ export interface BluetoothMidiConnection {
 export async function connectBluetoothPiano(
   device: BluetoothDevice,
   receive: (message: Uint8Array) => void,
-  onDisconnect: () => void,
+  onDisconnect: (reason?: string) => void,
   signal: AbortSignal,
 ): Promise<BluetoothMidiConnection> {
   const gatt = device.gatt;
   if (!gatt) throw new Error('This device has no Bluetooth GATT server.');
   const input = createBluetoothMidiInput(receive);
   let characteristic: BluetoothRemoteGATTCharacteristic | undefined;
-  let active = true;
+  const lifetime = new AbortController();
   function notification(): void {
     const value = characteristic?.value;
-    if (active && value) input.read(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    if (!lifetime.signal.aborted && value) input.read(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
   }
   function detach(): void {
-    active = false;
+    lifetime.abort();
     input.clear();
     characteristic?.removeEventListener('characteristicvaluechanged', notification);
     device.removeEventListener('gattserverdisconnected', disconnected);
@@ -42,12 +43,12 @@ export async function connectBluetoothPiano(
     detach();
     onDisconnect();
   }
-  function cancelSetup(): void {
+  function disconnect(): void {
     detach();
     gatt?.disconnect();
   }
   signal.throwIfAborted();
-  signal.addEventListener('abort', cancelSetup, { once: true });
+  signal.addEventListener('abort', disconnect, { once: true });
   device.addEventListener('gattserverdisconnected', disconnected);
   try {
     const server = await gatt.connect();
@@ -62,7 +63,7 @@ export async function connectBluetoothPiano(
     io.addEventListener('characteristicvaluechanged', notification);
     await io.startNotifications();
     signal.throwIfAborted();
-    if (!active || !gatt.connected) throw new Error('The keyboard disconnected during setup.');
+    if (lifetime.signal.aborted || !gatt.connected) throw new Error('The keyboard disconnected during setup.');
 
     let output: BluetoothLightingOutput | undefined;
     if (isPopuPiano(device.name) && (io.properties.writeWithoutResponse || io.properties.write)) {
@@ -70,7 +71,7 @@ export async function connectBluetoothPiano(
       let nextFrameAt = 0;
       output = {
         id: 'bluetooth:' + device.id,
-        get state() { return active && gatt.connected ? 'connected' : 'disconnected'; },
+        get state() { return !lifetime.signal.aborted && gatt.connected ? 'connected' : 'disconnected'; },
         sendFrames(frames, signal) {
           // A SysEx message owns the characteristic until its final fragment is written.
           const send = writes.then(async () => {
@@ -79,9 +80,20 @@ export async function connectBluetoothPiano(
               if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
               if (signal?.aborted) return;
               for (const packet of bluetoothSysExPackets(frame, performance.now())) {
-                if (!active || !gatt.connected) throw new Error('Bluetooth disconnected.');
-                if (io.properties.writeWithoutResponse) await io.writeValueWithoutResponse(packet);
-                else await io.writeValueWithResponse(packet);
+                lifetime.signal.throwIfAborted();
+                const write = io.properties.writeWithoutResponse
+                  ? io.writeValueWithoutResponse(packet)
+                  : io.writeValueWithResponse(packet);
+                try {
+                  await waitForBrowser(write, { timeout: 5000, signal: lifetime.signal });
+                } catch (error) {
+                  // A timed-out fragment can still be in flight. Start with a fresh GATT session on retry.
+                  if (!lifetime.signal.aborted && error instanceof DOMException && error.name === 'TimeoutError') {
+                    disconnect();
+                    onDisconnect('Bluetooth stopped responding to lighting commands. The lights may still be on. Reconnect to try again.');
+                  }
+                  throw error;
+                }
               }
               nextFrameAt = performance.now() + 25;
             }
@@ -94,16 +106,13 @@ export async function connectBluetoothPiano(
     return {
       name: device.name || 'MIDI keyboard',
       output,
-      disconnect() {
-        detach();
-        gatt.disconnect();
-      },
+      disconnect,
     };
   } catch (error) {
     detach();
     if (!signal.aborted && gatt.connected) gatt.disconnect();
     throw error;
   } finally {
-    signal.removeEventListener('abort', cancelSetup);
+    signal.removeEventListener('abort', disconnect);
   }
 }

@@ -1,3 +1,5 @@
+import { waitForBrowser } from './browser-request.ts';
+
 const mainModule = { address: 0x03, count: 29, firstMidiNote: 48 };
 const extensionModule = { address: 0x04, count: 24, firstMidiNote: 24 };
 
@@ -76,7 +78,7 @@ export async function sendFinalFrame(output: LightingOutput, frame: number[]): P
 
 export async function sendFrames(output: LightingOutput, frames: readonly number[][], signal?: AbortSignal): Promise<void> {
   if ('sendFrames' in output) return output.sendFrames(frames, signal);
-  await output.open();
+  await waitForBrowser(output.open(), { timeout: 5000, signal });
   if (signal?.aborted) return;
   let at = Math.max(performance.now(), (lastSend.get(output) ?? -25) + 25);
   for (const frame of frames) {
