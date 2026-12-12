@@ -18,7 +18,7 @@ There is no automatic forwarding from the MIDI input to the output. The instrume
 
 ### Key range
 
-Use the minus and plus buttons beside **Keyboard** to move the view by one octave. Click the octave number to return to the original view. The browser remembers the offset for each device and range. The view keeps the same key count within MIDI 0-127. The shift leaves incoming pitches, playback, hardware lighting and practice targets unchanged.
+Use the minus and plus buttons beside **Keyboard** to transpose practice targets, hints, score playback and chord or scale previews by up to three octaves. Click the octave number to reset. At +1, a written C2 calls for C3. The original notation, incoming MIDI pitches and physical key range stay unchanged. The browser remembers the setting per device and range.
 
 Standard MIDI ports do not report the physical key count. **Settings → Key range** changes the displayed keys, computer octaves, chord and scale layout, and playable practice positions. MIDI input outside the display can still sound. The on-screen keys scroll horizontally when necessary.
 

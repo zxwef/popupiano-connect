@@ -94,10 +94,7 @@ export function mountSheetMusic(
   let practice: 'idle' | 'active' | 'paused' | 'finished' = 'idle';
   let current = { midi: [] as number[], unsupported: false };
   let rhythmOriginMs: number | undefined;
-  const range = mountKeyboardRange(controls.range, () => selectionChanged(controls.range), () => {
-    setKeyboardRange(range.visibleNotes());
-    if (display) showExpectedKeys(current.midi, true);
-  });
+  const range = mountKeyboardRange(controls.range, () => selectionChanged(controls.range));
   let playableNotes = new Set<number>();
   const matched = new Set<number>();
   let assessment = new PracticeAssessment();
@@ -141,10 +138,15 @@ export function mountSheetMusic(
     return display!.Sheet.Instruments[controls.part.selectedIndex];
   }
 
+  function practiceTranspose(partId: string): number | null {
+    const written = transpositions.get(partId);
+    return written === null ? null : (written ?? 0) + range.semitones();
+  }
+
   function notesAtCursor() {
     const part = selectedPart();
     const staff = part.Staves[controls.staff.selectedIndex - 1];
-    const transpose = transpositions.get(part.IdString);
+    const transpose = practiceTranspose(part.IdString);
     return expectedNotes(display!.Cursor.NotesUnderCursor(part), noteFlags, transpose, staff);
   }
 
@@ -160,7 +162,7 @@ export function mountSheetMusic(
   function updateRangeWarning(): void {
     const part = selectedPart();
     const staff = part.Staves[controls.staff.selectedIndex - 1];
-    const transpose = transpositions.get(part.IdString);
+    const transpose = practiceTranspose(part.IdString);
     const notes = expectedNotes(partNotes(display!.Sheet, part), noteFlags, transpose, staff);
     const unavailable = notes.midi.filter(note => !playableNotes.has(note));
     const warning = [];
@@ -176,7 +178,8 @@ export function mountSheetMusic(
 
   function updateKeyboard(): void {
     playableNotes = new Set(range.notes());
-    setKeyboardRange(range.visibleNotes());
+    setKeyboardRange(range.notes());
+    player?.setTranspose(range.semitones());
   }
 
   function setFileStatus(message: string, error = false): void {

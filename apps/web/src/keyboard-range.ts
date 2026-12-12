@@ -25,7 +25,7 @@ export function rangeNotes(value: string): number[] | undefined {
   if (low <= high && high <= 127) return span(low, high);
 }
 
-export function mountKeyboardRange(select: HTMLSelectElement, changed: () => void, viewChanged: () => void) {
+export function mountKeyboardRange(select: HTMLSelectElement, changed: () => void) {
   const down = document.querySelector<HTMLButtonElement>('#octave-down')!;
   const up = document.querySelector<HTMLButtonElement>('#octave-up')!;
   const reset = document.querySelector<HTMLButtonElement>('#octave-reset')!;
@@ -78,17 +78,17 @@ export function mountKeyboardRange(select: HTMLSelectElement, changed: () => voi
     high.value = String(notes.at(-1));
     custom.hidden = select.value !== 'custom';
     let saved = 0;
-    try { saved = Number(localStorage.getItem(viewKey())); } catch { /* Start at the original octave. */ }
+    try { saved = Number(localStorage.getItem(transposeKey())); } catch { /* Start at the original octave. */ }
     setOctaves(Number.isInteger(saved) ? saved : 0);
   }
 
-  function viewKey(): string {
-    return 'popuconnect.octave.' + deviceId + '.' + value();
+  function transposeKey(): string {
+    return 'popuconnect.transpose.' + deviceId + '.' + value();
   }
 
   function setOctaves(next: number): void {
-    const min = -Math.floor(Number(low.value) / 12);
-    const max = Math.floor((127 - Number(high.value)) / 12);
+    const min = -3;
+    const max = 3;
     octaves = Math.max(min, Math.min(max, next));
     down.disabled = octaves === min;
     up.disabled = octaves === max;
@@ -98,8 +98,8 @@ export function mountKeyboardRange(select: HTMLSelectElement, changed: () => voi
 
   function shift(next: number): void {
     setOctaves(next);
-    try { localStorage.setItem(viewKey(), String(octaves)); } catch { /* Keep this view for the session. */ }
-    viewChanged();
+    try { localStorage.setItem(transposeKey(), String(octaves)); } catch { /* Keep this view for the session. */ }
+    changed();
   }
 
   down.addEventListener('click', () => shift(octaves - 1));
@@ -150,7 +150,7 @@ export function mountKeyboardRange(select: HTMLSelectElement, changed: () => voi
 
   return {
     notes: () => rangeNotes(value())!,
-    visibleNotes: () => span(Number(low.value) + octaves * 12, Number(high.value) + octaves * 12),
+    semitones: () => octaves * 12,
     scoreRange: () => scoreRange ?? defaultRange,
     loadScore(saved?: string) {
       scoreRange = saved && rangeNotes(saved) ? saved : defaultRange;
@@ -172,8 +172,7 @@ export function mountKeyboardRange(select: HTMLSelectElement, changed: () => voi
       const previous = value();
       const previousOctaves = octaves;
       display(deviceRange ?? scoreRange ?? defaultRange);
-      if (previous !== value()) changed();
-      else if (previousOctaves !== octaves) viewChanged();
+      if (previous !== value() || previousOctaves !== octaves) changed();
     },
     calibrating: () => listening,
     capture(note: number) {

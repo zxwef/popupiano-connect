@@ -296,7 +296,7 @@ function renderPattern(): void {
   const low = notes[0];
   const high = notes.at(-1)!;
   extendedRange = extraPianoNotes.some(note => notes.includes(note));
-  let root = firstNote + Number(controls.tonic.value);
+  let root = firstNote + Number(controls.tonic.value) + sheetMusic.range.semitones();
   while (root < low) root += 12;
   while (root > high || (root + 12 > high && root - 12 >= low)) root -= 12;
   const color = controls.customColor.value;

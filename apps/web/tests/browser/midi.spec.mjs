@@ -326,27 +326,35 @@ test('MIDI permission denial can be retried without requesting SysEx', async ({ 
   expect(await page.evaluate(() => window.requests)).toEqual([false, false]);
 });
 
-test('octave controls move only the visible keyboard and remember the view for the device', async ({ page }) => {
-  await setup(page, { synth: 'Yamaha PSR-S650' });
-  const label = page.locator('.keyboard__range');
-  await expect(label).toHaveText('C2–C7 · 61 keys');
-  await receive(page, 'synth', [0x90, 60, 90]);
+test('octave shift transposes C2 to C3 in practice and playback without moving the Yamaha keyboard', async ({ page }) => {
+  await setup(page, { synth: 'Yamaha PSR-S650' }, { out: 'Yamaha PSR-S650' });
   await page.locator('#octave-up').click();
-  await expect(label).toHaveText('C3–C8 · 61 keys');
-  await expect(key(page, 'C4')).toHaveClass(/playing/);
-  await receive(page, 'synth', [0x80, 60, 0]);
-  await expect(key(page, 'C4')).not.toHaveClass(/playing/);
+  await expect(page.locator('.keyboard__range')).toHaveText('C2–C7 · 61 keys');
   await page.reload();
   await page.locator('#connect-midi').click();
-  await expect(label).toHaveText('C3–C8 · 61 keys');
+  await expect(page.locator('#octave-reset')).toHaveText('Octave +1');
   await settings(page);
-  await expect(page.locator('#score-range')).toHaveValue('61');
+  await page.locator('#sound-source').selectOption('midi');
+  await page.locator('#learning-hints').check();
   await done(page);
-  await page.locator('#octave-up').click();
-  await expect(page.locator('#octave-up')).toBeDisabled();
+  const xml = '<score-partwise version="4.0"><part-list><score-part id="p"><part-name>Piano</part-name></score-part></part-list>'
+    + '<part id="p"><measure number="1"><attributes><divisions>1</divisions><clef><sign>F</sign><line>4</line></clef></attributes>'
+    + '<note><pitch><step>C</step><octave>2</octave></pitch><duration>4</duration><type>whole</type></note></measure></part></score-partwise>';
+  await page.locator('#open-score').click();
+  await page.locator('#score-file').setInputFiles({ name: 'bass.xml', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await expect(page.locator('#score-play')).toBeVisible();
+  await expect(page.locator('#score-expected')).toHaveText('Expected notes: C3');
+  await expect(key(page, 'C3')).toHaveClass(/expected/);
+  await page.locator('#score-play').click();
+  await expect.poll(async () => (await frames(page))[0]?.slice(0, 3)).toEqual(['out', 0x90, 48]);
+  await page.locator('#score-play').click();
   await page.locator('#octave-reset').click();
-  await expect(label).toHaveText('C2–C7 · 61 keys');
-  await page.locator('#octave-down').click();
-  await expect(label).toHaveText('C1–C6 · 61 keys');
-  expect(await frames(page)).toEqual([]);
+  await expect(page.locator('#score-expected')).toHaveText('Expected notes: C2');
+  await settings(page);
+  await page.locator('#practice-toggle').click();
+  await page.locator('#octave-up').click();
+  await receive(page, 'synth', [0x90, 36, 90], [0x80, 36, 0]);
+  await expect(page.locator('#practice-status')).toContainText('incorrect');
+  await receive(page, 'synth', [0x90, 48, 90]);
+  await expect(page.locator('#practice-status')).toHaveText('Practice complete.');
 });

@@ -11,6 +11,7 @@ export class ScorePlayer {
   private timer?: number;
   private request = 0;
   private speed = 1;
+  private transpose = 0;
   private loop = false;
   private start = 0;
   private end: number;
@@ -50,6 +51,14 @@ export class ScorePlayer {
     if (this.state === 'playing') this.startClock();
   }
 
+  setTranspose(semitones: number): void {
+    if (this.transpose === semitones) return;
+    const resume = this.state !== 'paused';
+    if (resume) this.pause();
+    this.transpose = semitones;
+    if (resume) void this.play();
+  }
+
   async play(): Promise<void> {
     if (this.state !== 'paused' || this.end <= this.start) return;
     window.clearTimeout(this.timer);
@@ -63,7 +72,7 @@ export class ScorePlayer {
       const context = soundSource === 'browser' ? new AudioContext() : undefined;
       this.context = context;
       const audio = await waitForBrowser(
-        preparePianoPlayback(this.timeline.notes.map(note => note.midi), context),
+        preparePianoPlayback(this.timeline.notes.map(note => note.midi + this.transpose).filter(pitch => pitch >= 0 && pitch <= 127), context),
         { timeout: 20000 },
       );
       if (request !== this.request) return;
@@ -155,7 +164,10 @@ export class ScorePlayer {
         if (when >= horizon) break;
         this.nextNote++;
         const end = Math.min(note.end, this.end);
-        if (end > from) audio.play(note.midi, when, (end - from) / this.speed, (from - note.start) / this.speed);
+        const pitch = note.midi + this.transpose;
+        if (end > from && pitch >= 0 && pitch <= 127) {
+          audio.play(pitch, when, (end - from) / this.speed, (from - note.start) / this.speed);
+        }
       }
       const boundary = this.passAt + (this.end - this.passFrom) / this.speed;
       if (!this.loop || boundary >= horizon || boundary <= this.passAt) break;
