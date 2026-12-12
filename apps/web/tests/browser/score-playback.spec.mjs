@@ -22,6 +22,22 @@ async function openScore(page) {
   await expect(page.getByRole('dialog', { name: 'Load MusicXML' })).toBeHidden();
 }
 
+test('clicking a note pauses playback and Play resumes at the selected bar', async ({ page }) => {
+  await openScore(page);
+  const play = page.getByRole('button', { name: 'Play score', exact: true });
+  await play.click();
+  await page.waitForFunction(() => window.notesPlayed.length > 0);
+  await page.locator('#score-window .vf-notehead').last().click();
+  await expect(play).toBeVisible();
+  await expect(page.getByLabel('Jump to bar')).toHaveValue('2');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByLabel('Jump to bar')).toHaveValue('1');
+  await page.evaluate(() => { window.notesPlayed.length = 0; });
+  await play.click();
+  await page.waitForFunction(() => window.notesPlayed.length > 0);
+  expect(await page.evaluate(() => window.notesPlayed[0].rate)).toBeCloseTo(2 ** (-1 / 12), 5);
+});
+
 test('recovers from interrupted audio at the current bar without reloading', async ({ page }) => {
   await openScore(page);
   const play = page.getByRole('button', { name: 'Play score', exact: true });

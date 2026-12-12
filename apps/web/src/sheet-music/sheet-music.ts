@@ -10,7 +10,7 @@ import { readScoreFile } from './score-file';
 import { buildPlaybackTimeline } from './playback-timeline';
 import { ScorePlayer } from './score-player';
 import { readLastScore, readScoreSettings, removeLastScore, scoreFileId, writeLastScore, writeScoreSettings } from './score-storage';
-import { expectedNotes, partNotes, preparePracticeNotes, readPracticeNoteFlags, scorePositions, type ScorePosition } from './score';
+import { expectedNotes, partNotes, positionAtPoint, preparePracticeNotes, readPracticeNoteFlags, scorePositions, type ScorePosition } from './score';
 import markup from './sheet-music.html?raw';
 import './sheet-music.css';
 
@@ -310,7 +310,9 @@ export function mountSheetMusic(
     controls.next.disabled = lastPosition && practice !== 'active';
     const nextLabel = lastPosition && practice === 'active' ? 'Finish practice' : 'Next notes';
     controls.next.setAttribute('aria-label', nextLabel);
-    controls.next.title = nextLabel;
+    controls.next.title = lastPosition ? nextLabel : 'Next notes (→)';
+    if (lastPosition) controls.next.removeAttribute('aria-keyshortcuts');
+    else controls.next.setAttribute('aria-keyshortcuts', 'ArrowRight');
     controls.practice.textContent = {
       idle: 'Start practice',
       active: 'Pause practice',
@@ -668,6 +670,7 @@ export function mountSheetMusic(
     seek(index, byMeasure);
     if (practice === 'active') skipEmptyPositions(direction);
     showPosition();
+    if (controls.fullScore.open) revealCursor();
   }
 
   function skipEmptyPositions(direction: 1 | -1 = 1): void {
@@ -785,6 +788,23 @@ export function mountSheetMusic(
     const file = event.dataTransfer?.files[0];
     if (file) void load(file);
   });
+  controls.window.addEventListener('click', event => {
+    if (!display || !drawnWidth || event.button !== 0) return;
+    const index = positionAtPoint(display, positions, event, unitInPixels * display.Zoom);
+    if (index < 0) return;
+    controls.viewport.focus({ preventScroll: true });
+    if (index !== positionIndex || player?.state !== 'paused') navigate(index);
+  });
+
+  document.addEventListener('keydown', event => {
+    if (!display || controls.panel.hidden || controls.upload.open || controls.settings.open) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable], [role="slider"]')) return;
+    event.preventDefault();
+    navigate(positionIndex + (event.key === 'ArrowLeft' ? -1 : 1));
+  });
+
   controls.first.addEventListener('click', () => navigate(0));
   controls.previous.addEventListener('click', () => navigate(positionIndex - 1));
   controls.next.addEventListener('click', () => {
@@ -799,7 +819,7 @@ export function mountSheetMusic(
       event.preventDefault();
       controls.viewport.focus({ preventScroll: true });
     }
-    browsingBars = !event.altKey && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|\d)$/.test(event.key);
+    browsingBars = !event.altKey && /^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Home|End|\d)$/.test(event.key);
   });
   controls.measure.addEventListener('pointerdown', () => { browsingBars = false; });
   controls.measure.addEventListener('blur', () => { browsingBars = false; });

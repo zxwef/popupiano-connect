@@ -53,6 +53,7 @@
   max-height: max(8rem, calc(100dvh - var(--piano-key-height) - var(--score-reserve) - var(--played-staff-space, 0px)));
   border-top: 1px solid var(--line);
 }
+.sheet-music__window svg { cursor: pointer; }
 .sheet-music__window[data-windowed] {
   height: var(--system-height);
   overflow: visible clip;

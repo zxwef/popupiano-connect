@@ -38,7 +38,7 @@ npm.cmd run preview
 
 ## MusicXML and practice
 
-Click **Load MusicXML** and choose or drop a local partwise `.musicxml`, `.xml`, or `.mxl` file. The score appears above the piano on the same page. The arrow buttons move the cursor, and **Bar** jumps to a measure. **Full score preview** opens the entire score in a scrollable dialog. **Settings** offers zoom and a permanent **Full score** view. The default view shows the current line.
+Click **Load MusicXML** and choose or drop a local partwise `.musicxml`, `.xml`, or `.mxl` file. The score appears above the piano on the same page. Click a position on a staff or press **←** and **→** to move between successive note groups. This also works in **Full score preview**. **Bar** jumps to a measure. **Full score preview** opens the entire score in a scrollable dialog. **Settings** offers zoom and a permanent **Full score** view. The default view shows the current line.
 
 Plain XML files use UTF-8 and can be up to 5 MiB. MXL archives can be up to 1 MiB. The browser stops unpacking the score or container manifest if its entry exceeds 5 MiB. The browser stores the latest successfully opened file on this device and opens it again after a reload. It remembers each file's position, part, staff, key range, view, zoom, and learning hints. **Remove score** clears the file that opens automatically. Your settings are available when you choose that file again.
 

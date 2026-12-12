@@ -226,6 +226,81 @@ test('renders SVG, follows the cursor and supports note, measure, and zoom navig
   await expect(page.locator('#score-expected')).toHaveText('Expected notes: C4');
 });
 
+test('clicking either staff selects one chord and arrows step by score position', async ({ page }) => {
+  await loadPracticeScore(page);
+  await openSettings(page);
+  await page.getByLabel('Learning hints').check();
+  await closeSettings(page);
+  const expected = page.locator('#score-expected');
+  const cursor = page.locator('#score-window img[id^="cursorImg-"]');
+  const bass = page.locator('#osmd-staffline0-1 .vf-notehead');
+  const chord = bass.nth(1);
+  await chord.click();
+  await expect(page.locator('#score-viewport')).toBeFocused();
+  await expect(expected).toHaveText('Expected notes: C3, C♯4, E♭4, G4');
+  await expect(cursor).toBeVisible();
+  const bar = await cursor.boundingBox();
+  const note = await chord.boundingBox();
+  expect(Math.abs(bar.x + bar.width / 2 - note.x - note.width / 2)).toBeLessThan(5);
+
+  await page.keyboard.press('ArrowRight');
+  await expect(expected).toHaveText('Expected notes: F2, C5');
+  await page.keyboard.press('ArrowLeft');
+  await expect(expected).toContainText('C♯4');
+  await page.locator('#osmd-staffline0-0 .vf-notehead').first().click();
+  await page.keyboard.press('ArrowLeft');
+  await expect(expected).toHaveText('Expected notes: C4');
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(expected).toHaveText('Expected notes: C4');
+  await openSettings(page);
+  await page.keyboard.press('ArrowRight');
+  await closeSettings(page);
+  await expect(expected).toHaveText('Expected notes: C4');
+});
+
+test('clicks follow zoomed systems in the full preview and arrows reveal the next line', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 480 });
+  await loadPracticeScore(page);
+  await selectSetting(page, 'Zoom', '1.5');
+  await openSettings(page);
+  await page.getByLabel('Learning hints').check();
+  await closeSettings(page);
+  await page.locator('#open-full-score').click();
+  const preview = page.locator('#full-score-preview #score-viewport');
+  const lastD = preview.locator('#osmd-staffline1-0 .vf-notehead').last();
+  await lastD.click();
+  await expect(page.locator('#score-expected')).toHaveText('Expected notes: D4');
+  expect(await preview.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#score-expected')).toContainText('A6');
+  await expect(preview.locator('img[id^="cursorImg-"]')).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#score-measure')).toHaveValue('2');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#score-measure')).toHaveValue('1');
+  await page.locator('#osmd-staffline1-0 .vf-notehead').first().click();
+  await expect(page.locator('#score-expected')).toHaveText('No new notes at this position.');
+  await page.reload();
+  await expect(page.locator('#score-measure')).toHaveValue('1');
+  await expect(page.locator('#score-expected')).toHaveText('No new notes at this position.');
+});
+
+test('arrow navigation in practice skips rests and leaves the final position playable', async ({ page }) => {
+  await loadPracticeScore(page);
+  await selectSetting(page, 'Staff', { label: 'Upper staff' });
+  await practiceAction(page, 'Start practice');
+  const expected = page.locator('#score-expected');
+  await page.locator('#osmd-staffline0-0 .vf-notehead').nth(4).click();
+  await expect(expected).toHaveText('Expected notes: C5');
+  await page.keyboard.press('ArrowRight');
+  await expect(expected).toHaveText('Expected notes: D4');
+  await page.keyboard.press('ArrowLeft');
+  await expect(expected).toHaveText('Expected notes: C5');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+  await expect(expected).toContainText('A6');
+  await expect(page.locator('#score-next')).toHaveAccessibleName('Finish practice');
+});
+
 test('opens a scrollable full score preview and returns to the current line', async ({ page }) => {
   await page.setViewportSize({ width: 850, height: 380 });
   await loadPracticeScore(page);

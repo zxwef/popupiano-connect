@@ -1,4 +1,4 @@
-import type { Fraction, Instrument, MusicSheet, Note, Staff } from 'opensheetmusicdisplay';
+import type { Fraction, Instrument, MusicSheet, Note, OpenSheetMusicDisplay, Staff } from 'opensheetmusicdisplay';
 
 export type ScorePosition = {
   measure: number;
@@ -79,6 +79,45 @@ export function scorePositions(sheet: MusicSheet): ScorePosition[] {
     iterator.moveToNextVisibleVoiceEntry(false);
   }
   return positions;
+}
+
+// Use the current engraving so zoom, scrolling, and system breaks need no cached coordinates.
+export function positionAtPoint(
+  display: OpenSheetMusicDisplay,
+  positions: readonly ScorePosition[],
+  event: MouseEvent,
+  scale: number,
+): number {
+  for (const page of display.GraphicSheet.MusicPages) {
+    const element = display.Drawer.Backends[page.PageNumber - 1]?.getInnerElement();
+    if (!element) continue;
+    const rect = element.getBoundingClientRect();
+    if (event.clientY < rect.top || event.clientY > rect.bottom) continue;
+    const x = (event.clientX - rect.left) / scale;
+    const y = (event.clientY - rect.top) / scale;
+    const system = page.MusicSystems.find(system => {
+      const bounds = system.PositionAndShape;
+      const offset = y - bounds.AbsolutePosition.y;
+      return offset >= bounds.BorderMarginTop && offset <= bounds.BorderMarginBottom;
+    });
+    if (!system) continue;
+
+    // The cursor spans all staves. A chord or simultaneous parts share one time position.
+    let nearest: Fraction | undefined;
+    let distance = Infinity;
+    for (const line of system.StaffLines) {
+      for (const measure of line.Measures) {
+        for (const entry of measure.staffEntries) {
+          const dx = Math.abs(entry.PositionAndShape.AbsolutePosition.x - x);
+          if (dx >= distance || !display.GraphicSheet.isReliableCursorXAnchor(entry)) continue;
+          nearest = entry.getAbsoluteTimestamp();
+          distance = dx;
+        }
+      }
+    }
+    if (nearest) return positions.findIndex(position => position.timestamp.Equals(nearest));
+  }
+  return -1;
 }
 
 export function expectedNotes(
