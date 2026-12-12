@@ -325,3 +325,28 @@ test('MIDI permission denial can be retried without requesting SysEx', async ({ 
   await expect(page.locator('#midi-status')).toHaveText('No MIDI ports found');
   expect(await page.evaluate(() => window.requests)).toEqual([false, false]);
 });
+
+test('octave controls move only the visible keyboard and remember the view for the device', async ({ page }) => {
+  await setup(page, { synth: 'Yamaha PSR-S650' });
+  const label = page.locator('.keyboard__range');
+  await expect(label).toHaveText('C2–C7 · 61 keys');
+  await receive(page, 'synth', [0x90, 60, 90]);
+  await page.locator('#octave-up').click();
+  await expect(label).toHaveText('C3–C8 · 61 keys');
+  await expect(key(page, 'C4')).toHaveClass(/playing/);
+  await receive(page, 'synth', [0x80, 60, 0]);
+  await expect(key(page, 'C4')).not.toHaveClass(/playing/);
+  await page.reload();
+  await page.locator('#connect-midi').click();
+  await expect(label).toHaveText('C3–C8 · 61 keys');
+  await settings(page);
+  await expect(page.locator('#score-range')).toHaveValue('61');
+  await done(page);
+  await page.locator('#octave-up').click();
+  await expect(page.locator('#octave-up')).toBeDisabled();
+  await page.locator('#octave-reset').click();
+  await expect(label).toHaveText('C2–C7 · 61 keys');
+  await page.locator('#octave-down').click();
+  await expect(label).toHaveText('C1–C6 · 61 keys');
+  expect(await frames(page)).toEqual([]);
+});

@@ -215,9 +215,7 @@ let displayedNotes: readonly number[] = [];
 let extendedRange = false;
 
 function setKeyboardRange(notes: readonly number[]): void {
-  if (displayedNotes.length) releaseKeys('', performance.now(), true);
   displayedNotes = notes;
-  extendedRange = extraPianoNotes.some(note => notes.includes(note));
   const low = notes[0];
   const high = notes.at(-1)!;
   // Reserve space for a partial white key at either black-key boundary.
@@ -294,8 +292,10 @@ midiOutput.onError = () => {
 
 function renderPattern(): void {
   if (!showChordsAndScales.checked || workbench.hasAttribute('data-score-open')) return;
-  const low = displayedNotes[0];
-  const high = displayedNotes.at(-1)!;
+  const notes = sheetMusic.range.notes();
+  const low = notes[0];
+  const high = notes.at(-1)!;
+  extendedRange = extraPianoNotes.some(note => notes.includes(note));
   let root = firstNote + Number(controls.tonic.value);
   while (root < low) root += 12;
   while (root > high || (root + 12 > high && root - 12 >= low)) root -= 12;

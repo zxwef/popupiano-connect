@@ -45,7 +45,7 @@
 .sheet-music__measure { margin-inline-start: .25rem; color: var(--mute); font-size: .78rem; white-space: nowrap; }
 .sheet-music__measure select { width: auto; min-height: 32px; }
 .sheet-music__viewport {
-  --score-reserve: 14rem;
+  --score-reserve: 14.75rem;
   position: relative;
   isolation: isolate;
   overflow: auto;
@@ -78,7 +78,7 @@
 @media (max-width: 540px) {
   .sheet-music__title { flex-basis: 100%; }
   .sheet-music__toolbar #close-score { margin-inline-start: auto; }
-  .sheet-music__viewport { --score-reserve: 17rem; }
+  .sheet-music__viewport { --score-reserve: 17.75rem; }
 }
 
 .keyboard__key.keyboard__key--expected,

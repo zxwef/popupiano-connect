@@ -232,7 +232,10 @@ button:disabled { cursor: default; opacity: .48; }
 .keyboard__legend span { width: .6rem; height: .6rem; background: var(--note-color); border-radius: 2px; border: 1px solid #fff4; }
 .keyboard__footer kbd { font: inherit; color: #fff; }
 .keyboard__shortcuts { display: flex; align-items: center; gap: .45rem; }
-.keyboard__octave {
+.keyboard__shift { display: flex; gap: .2rem; margin-right: auto; }
+.keyboard__shift button { min-width: 1.8rem; min-height: 1.8rem; }
+.keyboard__shift button:enabled:hover { background: #50537b; }
+.keyboard__octave, .keyboard__shift button {
   padding: .2rem .35rem;
   border: 1px solid #636286;
   border-radius: 5px;

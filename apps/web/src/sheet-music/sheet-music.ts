@@ -94,7 +94,10 @@ export function mountSheetMusic(
   let practice: 'idle' | 'active' | 'paused' | 'finished' = 'idle';
   let current = { midi: [] as number[], unsupported: false };
   let rhythmOriginMs: number | undefined;
-  const range = mountKeyboardRange(controls.range, () => selectionChanged(controls.range));
+  const range = mountKeyboardRange(controls.range, () => selectionChanged(controls.range), () => {
+    setKeyboardRange(range.visibleNotes());
+    if (display) showExpectedKeys(current.midi, true);
+  });
   let playableNotes = new Set<number>();
   const matched = new Set<number>();
   let assessment = new PracticeAssessment();
@@ -172,9 +175,8 @@ export function mountSheetMusic(
   }
 
   function updateKeyboard(): void {
-    const notes = range.notes();
-    playableNotes = new Set(notes);
-    setKeyboardRange(notes);
+    playableNotes = new Set(range.notes());
+    setKeyboardRange(range.visibleNotes());
   }
 
   function setFileStatus(message: string, error = false): void {
