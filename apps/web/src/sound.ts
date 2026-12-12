@@ -1,7 +1,7 @@
 import { pianoSamples } from './piano-samples';
 
 let audio: AudioContext | undefined;
-let output: DynamicsCompressorNode | undefined;
+const outputs = new WeakMap<AudioContext, DynamicsCompressorNode>();
 
 const decodedSamples = new Map<string, AudioBuffer>();
 const loadingSamples = new Map<string, Promise<AudioBuffer>>();
@@ -12,28 +12,33 @@ interface PianoSample {
 }
 
 export function audioContext(): AudioContext {
-  if (!audio) {
-    audio = new AudioContext();
-    output = audio.createDynamicsCompressor();
-    const dry = audio.createGain();
-    dry.gain.value = 0.82;
-    output.connect(dry).connect(audio.destination);
-
-    // Match the light room reverb used by the PopuMusic piano.
-    const reverb = audio.createConvolver();
-    const impulse = audio.createBuffer(2, Math.round(audio.sampleRate * 2.5), audio.sampleRate);
-    for (let channel = 0; channel < impulse.numberOfChannels; channel++) {
-      const data = impulse.getChannelData(channel);
-      for (let index = 0; index < data.length; index++) {
-        data[index] = (2 * Math.random() - 1) * (1 - index / data.length) ** 3;
-      }
-    }
-    reverb.buffer = impulse;
-    const wet = audio.createGain();
-    wet.gain.value = 0.18;
-    output.connect(reverb).connect(wet).connect(audio.destination);
-  }
+  if (!audio || audio.state === 'closed') audio = new AudioContext();
   return audio;
+}
+
+function pianoOutput(context: AudioContext): DynamicsCompressorNode {
+  const existing = outputs.get(context);
+  if (existing) return existing;
+  const output = context.createDynamicsCompressor();
+  const dry = context.createGain();
+  dry.gain.value = 0.82;
+  output.connect(dry).connect(context.destination);
+
+  // Match the light room reverb used by the PopuMusic piano.
+  const reverb = context.createConvolver();
+  const impulse = context.createBuffer(2, Math.round(context.sampleRate * 2.5), context.sampleRate);
+  for (let channel = 0; channel < impulse.numberOfChannels; channel++) {
+    const data = impulse.getChannelData(channel);
+    for (let index = 0; index < data.length; index++) {
+      data[index] = (2 * Math.random() - 1) * (1 - index / data.length) ** 3;
+    }
+  }
+  reverb.buffer = impulse;
+  const wet = context.createGain();
+  wet.gain.value = 0.18;
+  output.connect(reverb).connect(wet).connect(context.destination);
+  outputs.set(context, output);
+  return output;
 }
 
 export async function enableSound(): Promise<void> {
@@ -42,7 +47,7 @@ export async function enableSound(): Promise<void> {
 }
 
 async function fetchSample(context: AudioContext, url: string): Promise<AudioBuffer> {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error('Could not load piano sample ' + url);
   return context.decodeAudioData(await response.arrayBuffer());
 }
@@ -72,7 +77,7 @@ function connectVoice(context: AudioContext, source: AudioScheduledSourceNode, a
   envelope.gain.value = fadingIn ? 0 : strength;
   if (fadingIn) envelope.gain.linearRampToValueAtTime(strength, at + 0.008);
   if (source instanceof OscillatorNode) envelope.gain.setTargetAtTime(0, at + 0.01, 0.65);
-  source.connect(envelope).connect(output!);
+  source.connect(envelope).connect(pianoOutput(context));
   source.onended = () => {
     source.disconnect();
     envelope.disconnect();
@@ -152,9 +157,8 @@ export async function playNotes(notes: readonly number[], step = 0): Promise<voi
   });
 }
 
-export async function preparePianoPlayback(pitches: Iterable<number>) {
-  await enableSound();
-  const context = audio!;
+export async function preparePianoPlayback(pitches: Iterable<number>, context = audioContext()) {
+  if (context.state !== 'running') await context.resume();
   const samples = new Map<number, PianoSample>();
   await Promise.all([...new Set(pitches)].map(async pitch => {
     const { url, rate } = recordingFor(pitch);

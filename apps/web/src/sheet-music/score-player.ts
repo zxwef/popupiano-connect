@@ -1,9 +1,12 @@
 import { preparePianoPlayback } from '../sound';
+import { waitForBrowser } from '../browser-request';
 import type { PlaybackTimeline } from './playback-timeline';
 
 export class ScorePlayer {
   state: 'paused' | 'loading' | 'playing' = 'paused';
   private audio?: Awaited<ReturnType<typeof preparePianoPlayback>>;
+  private context?: AudioContext;
+  private clockAdvancedAt = 0;
   private timer?: number;
   private request = 0;
   private speed = 1;
@@ -48,12 +51,22 @@ export class ScorePlayer {
 
   async play(): Promise<void> {
     if (this.state !== 'paused' || this.end <= this.start) return;
+    window.clearTimeout(this.timer);
+    this.closeOutput();
     const request = ++this.request;
     this.state = 'loading';
     this.onState();
     try {
-      const audio = await preparePianoPlayback(this.timeline.notes.map(note => note.midi));
+      // Reopen the score output on Play, even if a silent device still reports "running".
+      // Live keys and the metronome keep their own shared context.
+      const context = new AudioContext();
+      this.context = context;
+      const audio = await waitForBrowser(
+        preparePianoPlayback(this.timeline.notes.map(note => note.midi), context),
+        { timeout: 20000 },
+      );
       if (request !== this.request) return;
+      if (context.state !== 'running') throw new Error('Audio output unavailable');
       this.audio = audio;
       this.state = 'playing';
       if (this.position >= this.end) this.position = this.start;
@@ -70,9 +83,16 @@ export class ScorePlayer {
     this.position = this.currentPosition();
     this.request++;
     window.clearTimeout(this.timer);
-    this.audio?.silence();
+    this.closeOutput();
     this.state = 'paused';
     this.onState();
+  }
+
+  private closeOutput(): void {
+    const context = this.context;
+    this.context = undefined;
+    this.audio = undefined;
+    if (context && context.state !== 'closed') void context.close().catch(() => {});
   }
 
   private currentPosition(): number {
@@ -91,17 +111,26 @@ export class ScorePlayer {
     this.passFrom = this.position;
     this.nextNote = 0;
     this.lastTick = this.audio!.now;
+    this.clockAdvancedAt = performance.now();
     this.tick();
   }
 
   private tick(): void {
     const audio = this.audio!;
     const now = audio.now;
+    if (now > this.lastTick) this.clockAdvancedAt = performance.now();
+    if (this.context?.state !== 'running' || performance.now() - this.clockAdvancedAt > 1500) {
+      this.pause();
+      this.onState('Audio interrupted. Press Play to resume from this position.');
+      return;
+    }
     const current = this.currentPosition();
     this.onPosition(current);
     if (!this.loop && current >= this.end) {
       this.position = this.end;
       this.state = 'paused';
+      // Let the final note decay. A new play request closes this output immediately.
+      this.timer = window.setTimeout(() => this.closeOutput(), 1500);
       this.onState();
       return;
     }
@@ -132,6 +161,13 @@ export class ScorePlayer {
       this.passFrom = this.start;
       this.nextNote = 0;
     }
-    this.timer = window.setTimeout(() => this.tick(), 25);
+    this.timer = window.setTimeout(() => {
+      try {
+        this.tick();
+      } catch {
+        this.pause();
+        this.onState('Playback stopped. Press Play to retry.');
+      }
+    }, 25);
   }
 }

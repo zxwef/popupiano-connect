@@ -11,6 +11,7 @@ async function openScore(page) {
     window.notesPlayed = [];
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (at, offset, ...rest) {
+      window.scoreContext = this.context;
       window.notesPlayed.push({ at, offset, rate: this.playbackRate.value });
       return start.call(this, at, offset, ...rest);
     };
@@ -20,6 +21,57 @@ async function openScore(page) {
   await page.locator('#score-file').setInputFiles({ name: 'three-bars.musicxml', mimeType: 'application/xml', buffer: Buffer.from(xml) });
   await expect(page.getByRole('dialog', { name: 'Load MusicXML' })).toBeHidden();
 }
+
+test('recovers from interrupted audio at the current bar without reloading', async ({ page }) => {
+  await openScore(page);
+  const play = page.getByRole('button', { name: 'Play score', exact: true });
+  await play.click();
+  await expect(page.getByLabel('Jump to bar')).toHaveValue('1');
+  await page.evaluate(async () => {
+    window.previousOutput = window.scoreContext;
+    await window.previousOutput.suspend();
+  });
+  await expect(play).toBeVisible();
+  await expect(page.locator('#score-audio-status')).toContainText('Audio interrupted');
+  await play.click();
+  await page.waitForFunction(() => window.scoreContext !== window.previousOutput);
+  await expect(page.getByLabel('Jump to bar')).toHaveValue('1');
+  expect(await page.evaluate(() => window.previousOutput.state)).toBe('closed');
+  expect(await page.evaluate(() => window.scoreContext.state)).toBe('running');
+  await expect(page.locator('#score-audio-status')).toBeHidden();
+  await expect(page.getByLabel('Jump to bar')).toHaveValue('2');
+});
+
+test('Pause and Play restore the piano signal when the previous output silently fails', async ({ page }) => {
+  await page.addInitScript(() => {
+    const connect = GainNode.prototype.connect;
+    GainNode.prototype.connect = function (destination, ...args) {
+      if (destination === this.context.destination) {
+        if (window.failedContext === this.context) return destination;
+        if (!window.failedContext) {
+          window.failedContext = this.context;
+          return destination;
+        }
+        window.meter = this.context.createAnalyser();
+        connect.call(this, window.meter);
+      }
+      return connect.call(this, destination, ...args);
+    };
+  });
+  await openScore(page);
+  const play = page.getByRole('button', { name: 'Play score', exact: true });
+  await play.click();
+  await expect(page.getByLabel('Jump to bar')).toHaveValue('1');
+  expect(await page.evaluate(() => window.failedContext.state)).toBe('running');
+  await page.getByRole('button', { name: 'Pause playback' }).click();
+  await play.click();
+  await page.waitForFunction(() => {
+    if (!window.meter) return false;
+    const samples = new Float32Array(window.meter.fftSize);
+    window.meter.getFloatTimeDomainData(samples);
+    return samples.some(value => Math.abs(value) > 0.0001);
+  }, undefined, { timeout: 5000 });
+});
 
 test('plays to the end, replays from the start and stops when practice begins', async ({ page }) => {
   await openScore(page);
