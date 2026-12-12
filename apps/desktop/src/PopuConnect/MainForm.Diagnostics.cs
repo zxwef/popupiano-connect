@@ -48,6 +48,7 @@ public sealed partial class MainForm
     {
         if (usbCapture is not { IsRecording: true } capture) return;
         bool present = devices.Any(device => device is { Type: ConnectionType.Usb, Available: true } &&
+            MidiIdentity.IsPopuPiano(device.Name) &&
             device.MidiEndpointId.Equals(capture.Device.MidiEndpointId, StringComparison.OrdinalIgnoreCase) &&
             device.InstanceId.Equals(capture.Device.InstanceId, StringComparison.OrdinalIgnoreCase));
         await capture.UpdateAsync(present, lifetime.Token);
@@ -109,9 +110,13 @@ public sealed partial class MainForm
         ShowReading(await BluetoothBatteryReader.ReadAsync(address, Record, lifetime.Token), key);
     }
 
-    private MidiDevice? SelectedUsb() => controller.Device?.Type == ConnectionType.Usb ? controller.Device :
-        DeviceSelection.Choose(new Settings { UsbEndpointId = settings.UsbEndpointId, UsbDeviceInstanceId = settings.UsbDeviceInstanceId,
-            ConnectionPreference = ConnectionPreference.Usb }, devices.Items.OfType<MidiDevice>().ToArray());
+    private MidiDevice? SelectedUsb()
+    {
+        var usb = controller.Device?.Type == ConnectionType.Usb ? controller.Device :
+            DeviceSelection.Choose(new Settings { UsbEndpointId = settings.UsbEndpointId, UsbDeviceInstanceId = settings.UsbDeviceInstanceId,
+                ConnectionPreference = ConnectionPreference.Usb }, devices.Items.OfType<MidiDevice>().ToArray());
+        return usb != null && MidiIdentity.IsPopuPiano(usb.Name) ? usb : null;
+    }
 
     private string PickBluetooth(List<BluetoothKeyboard> candidates)
     {

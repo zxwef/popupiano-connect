@@ -118,6 +118,9 @@ export function mountRecorder() {
   window.addEventListener('pagehide', event => finish(undefined, event.timeStamp));
   render();
   return {
+    stopReplay() {
+      if (mode === 'playing') finish();
+    },
     press(source: string, pitch: number, velocity: number, at: number) {
       if (mode !== 'recording' || at < began) return;
       release(source, at);

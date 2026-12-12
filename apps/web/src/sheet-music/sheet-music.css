@@ -81,11 +81,6 @@
   .sheet-music__viewport { --score-reserve: 17rem; }
 }
 
-.keyboard__keys--extended {
-  grid-template-columns: repeat(var(--white-key-count), minmax(0, 1fr));
-  min-width: 760px;
-}
-.keyboard__keys--extended .keyboard__key--sharp { width: calc(63.75% / var(--white-key-count)); }
 .keyboard__key.keyboard__key--expected,
 .keyboard__key--sharp.keyboard__key--expected { background: #86e8c9; color: #143d31; }
 .keyboard__key.keyboard__key--expected.keyboard__key--playing {

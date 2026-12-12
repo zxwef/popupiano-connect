@@ -91,6 +91,65 @@ public sealed class UsbMidiTests
         Assert.DoesNotContain(cli.Calls, c => c[0] == "bluetooth");
     }
 
+    [Theory]
+    [InlineData("PopuPiano", 0, true)]
+    [InlineData("2- PopuPiano MIDI", 0x2CF9, true)]
+    [InlineData("PopuPiano", 0x0499, false)]
+    [InlineData("Other PopuPiano", 0, false)]
+    [InlineData("PopuPianola", 0, false)]
+    [InlineData("Yamaha PSR-S650", 0, false)]
+    public void LightingRequiresRecognizedOutput(string name, int vendor, bool expected)
+    {
+        var endpoint = UsbEndpoint with { Name = name, UsbVendorId = vendor };
+        Assert.Equal(expected, endpoint.IsPopuPiano);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GenericPortsStayAvailableWithoutAutomaticOrManualSysEx(bool useCli, bool bluetooth)
+    {
+        var genericUsb = UsbEndpoint with { Name = "Yamaha PSR-S650", WindowsOutputId = "usb-output" };
+        var genericBle = BtEndpoint with { Name = "Generic MIDI", WindowsOutputId = "ble-output" };
+        var discovery = new FakeDiscovery { Outputs = [genericUsb, genericBle] };
+        var native = new NativeUsb { Outputs = [genericUsb], BluetoothOutputs = [genericBle] };
+        var cli = useCli ? new FakeCli() : null;
+        var settings = new Settings { AutoLightsOff = true, BluetoothDeviceId = Address, MidiEndpointId = BtId };
+        var catalog = new MidiDeviceCatalog(cli, discovery, _ => { }, native);
+        var ports = await catalog.RefreshAsync(false, CancellationToken.None);
+        var selected = Assert.Single(ports, p => p.Type == (bluetooth ? ConnectionType.Bluetooth : ConnectionType.Usb));
+        Assert.Equal(bluetooth ? genericBle.Name : genericUsb.Name, selected.Name);
+        var controller = new ConnectionController(cli, discovery, settings, () => { }, native)
+        {
+            Device = selected with { Name = "PopuPiano" }
+        };
+        var sends = 0;
+        controller.SendingTo += (_, _) => sends++;
+        Assert.False(await controller.PollAsync(CancellationToken.None));
+        Assert.True(controller.Ready);
+        Assert.False(controller.CanLight);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.SendAsync(PopuPianoLighting.OffFrames(), CancellationToken.None));
+        Assert.Equal(0, sends);
+        Assert.Equal(0, cli?.SendCount ?? 0);
+        Assert.Empty(native.Sent);
+    }
+
+    [Fact]
+    public async Task RechecksIdentityWhenTheSamePortChangesBetweenPollAndSend()
+    {
+        var cli = new FakeCli();
+        var discovery = new FakeDiscovery();
+        var controller = new ConnectionController(cli, discovery, new(), () => { }) { Device = Usb };
+        await controller.PollAsync(CancellationToken.None);
+        Assert.True(controller.CanLight);
+        discovery.Outputs = [UsbEndpoint with { Name = "Yamaha PSR-S650" }];
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.SendAsync(PopuPianoLighting.OffFrames(), CancellationToken.None));
+        Assert.False(controller.CanLight);
+        Assert.Equal(0, cli.SendCount);
+    }
+
     [Fact]
     public void AutomaticPreferenceAndManualChoiceHandleUsbUnplugAndReplug()
     {

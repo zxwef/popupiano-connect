@@ -94,10 +94,10 @@ public sealed partial class WindowsDeviceDiscovery(Action<string> log, Action<st
                 if (!Property(port, MidiProperty + "52").Equals(ep.Id, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!port.Properties.TryGetValue(MidiProperty + "18", out var groupValue) || groupValue == null) continue;
                 var group = Convert.ToInt32(groupValue, CultureInfo.InvariantCulture);
-                destinations.Add(new(ep.Id, ep.Name, instance, code, group) { Type = type, WindowsOutputId = port.Id });
+                destinations.Add(new(ep.Id, ep.Name, instance, code, group) { Type = type, WindowsOutputId = port.Id, UsbVendorId = vendor });
             }
             if (!destinations.Any(d => d.Id.Equals(ep.Id, StringComparison.OrdinalIgnoreCase)))
-                destinations.Add(new(ep.Id, ep.Name, instance, code, -1) { Type = type });
+                destinations.Add(new(ep.Id, ep.Name, instance, code, -1) { Type = type, UsbVendorId = vendor });
         }
         foreach (var ep in destinations) log($"OUT group={ep.GroupIndex + 1} {ep.Name} | {ep.Id} | {ep.InstanceId} | {ep.TransportCode}");
         return destinations.Distinct().ToArray();

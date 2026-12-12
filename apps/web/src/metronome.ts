@@ -1,6 +1,6 @@
 import { audioContext, enableSound } from './sound';
 
-export function mountMetronome(): void {
+export function mountMetronome() {
   const tempo = document.querySelector<HTMLInputElement>('#beat-tempo')!;
   const count = document.querySelector<HTMLInputElement>('#beat-count')!;
   const toggle = document.querySelector<HTMLButtonElement>('#metronome-toggle')!;
@@ -99,4 +99,10 @@ export function mountMetronome(): void {
   toggle.addEventListener('click', () => { if (active) stop(); else void start(); });
   stopButton.addEventListener('click', stop);
   window.addEventListener('pagehide', stop);
+  return {
+    mute(muted: boolean) {
+      if (muted && active) stop();
+      toggle.disabled = muted;
+    },
+  };
 }

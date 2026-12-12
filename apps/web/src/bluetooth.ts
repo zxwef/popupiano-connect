@@ -13,6 +13,7 @@ export function chooseBluetoothPiano(): Promise<BluetoothDevice> {
 }
 
 export interface BluetoothMidiConnection {
+  id: string;
   name: string;
   output?: BluetoothLightingOutput;
   disconnect(): void;
@@ -104,6 +105,7 @@ export async function connectBluetoothPiano(
       };
     }
     return {
+      id: 'bluetooth:' + device.id,
       name: device.name || 'MIDI keyboard',
       output,
       disconnect,

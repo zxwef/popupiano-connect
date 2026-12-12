@@ -73,6 +73,30 @@ try {
         $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)
         $element.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
     }
+    $midiPorts = Find-ByName $root 'MIDI ports…'
+    if (!$midiPorts -or !$midiPorts.Current.IsEnabled) { throw 'Expected an enabled MIDI ports button.' }
+    # A synchronous UI Automation Invoke waits for ShowDialog to return.
+    $buttonHandle = [IntPtr]$midiPorts.Current.NativeWindowHandle
+    if (![PopuWindowCapture]::PostMessage($buttonHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) {
+        throw 'Could not click MIDI ports.'
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        Start-Sleep -Milliseconds 100
+        $portsHandle = [PopuWindowCapture]::FindProcessWindow($app.Id, 'Windows MIDI ports')
+    } while ($portsHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)
+    if ($portsHandle -eq 0) { throw 'Windows MIDI ports did not open.' }
+    try {
+        $ports = [System.Windows.Automation.AutomationElement]::FromHandle($portsHandle)
+        foreach ($name in @('MIDI input', 'Monitor', 'MIDI output', 'Output channel', 'Play C4')) {
+            if (!(Find-ByName $ports $name)) { throw "Missing MIDI control: $name" }
+        }
+        if ((Find-ByName $ports 'Play C4').Current.IsEnabled) { throw 'Play C4 requires a selected MIDI output.' }
+    } finally {
+        [PopuWindowCapture]::PostMessage($portsHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while (!$root.Current.IsEnabled -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
     $collect = Find-ByName $root 'Collect device diagnostics'
     $collect.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $deadline = [DateTime]::UtcNow.AddSeconds(45)

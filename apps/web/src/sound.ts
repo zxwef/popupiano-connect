@@ -1,3 +1,4 @@
+import { midiOutput, soundSource } from './midi-output';
 import { pianoSamples } from './piano-samples';
 
 let audio: AudioContext | undefined;
@@ -142,13 +143,25 @@ export function holdNote(note: number, velocity: number, onError: () => void): (
   };
 }
 
+export function closeBrowserAudio(): void {
+  if (audio && audio.state !== 'closed') void audio.close().catch(() => {});
+  audio = undefined;
+}
+
 export async function playNotes(notes: readonly number[], step = 0): Promise<void> {
+  if (soundSource !== 'browser') {
+    const playback = midiOutput.playback();
+    const start = playback.now;
+    notes.forEach((note, index) => playback.play(note, start + step * index, step || 0.65));
+    return;
+  }
   await enableSound();
   const context = audio!;
   const samples = await Promise.all(notes.map(async note => {
     const { url, rate } = recordingFor(note);
     return { buffer: await loadSample(context, url), rate };
   }));
+  if (context !== audio) return;
   const start = context.currentTime + 0.01;
   const strength = step ? 0.42 : 0.5 / Math.sqrt(samples.length);
   samples.forEach((sample, index) => {
@@ -157,7 +170,9 @@ export async function playNotes(notes: readonly number[], step = 0): Promise<voi
   });
 }
 
-export async function preparePianoPlayback(pitches: Iterable<number>, context = audioContext()) {
+export async function preparePianoPlayback(pitches: Iterable<number>, output?: AudioContext) {
+  if (soundSource !== 'browser') return midiOutput.playback();
+  const context = output ?? audioContext();
   if (context.state !== 'running') await context.resume();
   const samples = new Map<number, PianoSample>();
   await Promise.all([...new Set(pitches)].map(async pitch => {

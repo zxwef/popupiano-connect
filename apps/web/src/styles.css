@@ -157,8 +157,8 @@ button:disabled { cursor: default; opacity: .48; }
   isolation: isolate;
   display: grid;
   position: relative;
-  grid-template-columns: repeat(17, minmax(0, 1fr));
-  min-width: 520px;
+  grid-template-columns: repeat(var(--white-key-count), minmax(0, 1fr));
+  min-width: calc(21px * var(--white-key-count));
   height: clamp(10rem, 19vw, 13.25rem);
   background: #161725;
   border-radius: 7px;
@@ -186,7 +186,7 @@ button:disabled { cursor: default; opacity: .48; }
   position: absolute;
   top: 0;
   left: var(--position);
-  width: 3.75%;
+  width: calc(63.75% / var(--white-key-count));
   height: 62%;
   transform: translateX(-50%);
   z-index: 1;
@@ -207,6 +207,26 @@ button:disabled { cursor: default; opacity: .48; }
 }
 .keyboard__key--playing, .keyboard__key--sharp.keyboard__key--playing { background: #6761dc; color: #fff; }
 .keyboard__key:focus-visible { outline-offset: -3px; z-index: 3; }
+.keyboard__pedal {
+  border-radius: 6px;
+  padding: .3rem .7rem;
+  color: #fff;
+  background: #35364d;
+  border: 1px solid #676986;
+  touch-action: none;
+  user-select: none;
+}
+.keyboard__pedal[aria-pressed="true"] { color: #102b28; background: #75e0ca; }
+.keyboard__key--sustained:not(.keyboard__key--playing)::after {
+  content: "";
+  position: absolute;
+  bottom: .28rem;
+  left: 15%;
+  width: 70%;
+  height: 4px;
+  background: #089b80;
+  border-radius: 4px;
+}
 .keyboard__footer { margin-top: .82rem; font-size: .75rem; color: #c9cade; }
 .keyboard__legend { display: flex; align-items: center; gap: .4rem; }
 .keyboard__legend span { width: .6rem; height: .6rem; background: var(--note-color); border-radius: 2px; border: 1px solid #fff4; }
@@ -223,7 +243,7 @@ button:disabled { cursor: default; opacity: .48; }
 
 .lights { display: grid; gap: .95rem; }
 .lights__hint { color: var(--mute); margin: .38rem 0 0; font-size: .83rem; line-height: 1.45; }
-.lights__ports { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .7rem; }
+.lights__ports { display: grid; align-items: end; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .7rem; }
 .lights__controls { display: flex; justify-content: space-between; align-items: end; gap: .65rem; flex-wrap: wrap; }
 .lights__actions { display: flex; gap: .45rem; flex-wrap: wrap; }
 .palette { min-width: 0; padding: 0; margin: 0; border: 0; }
@@ -305,4 +325,4 @@ button:disabled { cursor: default; opacity: .48; }
   #lights-hint, .palette, #apply-lights, .palette-editor, .protocol
 ) { display: none; }
 :is(.workbench:not([data-show-patterns]), .workbench[data-score-open]):not([data-lighting-output])
-  .lights:not(:has(#midi-ports:not([hidden]), #lights-status:not([hidden]))) { display: none; }
+  .lights:not(:has(#lights-status:not([hidden]))) { display: none; }

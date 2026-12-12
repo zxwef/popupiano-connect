@@ -38,18 +38,18 @@ export function noteName(note: number): string {
   return pitchClasses[note % 12] + (Math.floor(note / 12) - 1);
 }
 
-export function chordNotes(tonic: number, intervals: readonly number[], inversion: number): number[] {
+export function chordNotes(tonic: number, intervals: readonly number[], inversion: number, highestNote = lastNote): number[] {
   const bassInterval = intervals[inversion];
   const notes = inversion === 0
     ? intervals.map(interval => tonic + interval)
     : intervals.map(interval => tonic + bassInterval + (interval % 12 - bassInterval % 12 + 12) % 12)
       .sort((left, right) => left - right);
-  const octavesDown = Math.max(0, Math.ceil(((notes.at(-1) ?? tonic) - lastNote) / 12));
+  const octavesDown = Math.max(0, Math.ceil(((notes.at(-1) ?? tonic) - highestNote) / 12));
   return notes.map(note => note - octavesDown * 12);
 }
 
-export function scaleNotes(tonic: number, intervals: readonly number[], lowestNote = firstNote): number[] {
-  const classes = new Set(intervals.map(interval => (tonic + interval) % 12));
-  return Array.from({ length: lastNote - lowestNote + 1 }, (_, index) => lowestNote + index)
+export function scaleNotes(tonic: number, intervals: readonly number[], lowestNote = firstNote, highestNote = lastNote): number[] {
+  const classes = new Set(intervals.map(interval => (tonic + interval + 12) % 12));
+  return Array.from({ length: highestNote - lowestNote + 1 }, (_, index) => lowestNote + index)
     .filter(note => classes.has(note % 12));
 }

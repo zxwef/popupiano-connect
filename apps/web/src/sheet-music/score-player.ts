@@ -1,3 +1,4 @@
+import { soundSource } from '../midi-output';
 import { preparePianoPlayback } from '../sound';
 import { waitForBrowser } from '../browser-request';
 import type { PlaybackTimeline } from './playback-timeline';
@@ -59,14 +60,14 @@ export class ScorePlayer {
     try {
       // Reopen the score output on Play, even if a silent device still reports "running".
       // Live keys and the metronome keep their own shared context.
-      const context = new AudioContext();
+      const context = soundSource === 'browser' ? new AudioContext() : undefined;
       this.context = context;
       const audio = await waitForBrowser(
         preparePianoPlayback(this.timeline.notes.map(note => note.midi), context),
         { timeout: 20000 },
       );
       if (request !== this.request) return;
-      if (context.state !== 'running') throw new Error('Audio output unavailable');
+      if (context && context.state !== 'running') throw new Error('Audio output unavailable');
       this.audio = audio;
       this.state = 'playing';
       if (this.position >= this.end) this.position = this.start;
@@ -91,6 +92,7 @@ export class ScorePlayer {
   private closeOutput(): void {
     const context = this.context;
     this.context = undefined;
+    if (!context) this.audio?.silence();
     this.audio = undefined;
     if (context && context.state !== 'closed') void context.close().catch(() => {});
   }
@@ -119,7 +121,7 @@ export class ScorePlayer {
     const audio = this.audio!;
     const now = audio.now;
     if (now > this.lastTick) this.clockAdvancedAt = performance.now();
-    if (this.context?.state !== 'running' || performance.now() - this.clockAdvancedAt > 1500) {
+    if ((this.context && this.context.state !== 'running') || performance.now() - this.clockAdvancedAt > 1500) {
       this.pause();
       this.onState('Audio interrupted. Press Play to resume from this position.');
       return;

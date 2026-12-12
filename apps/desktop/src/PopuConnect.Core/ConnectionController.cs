@@ -10,6 +10,8 @@ public record MidiDestination(string Id, string Name, string InstanceId, string 
 {
     public ConnectionType Type { get; init; }
     public string WindowsOutputId { get; init; } = "";
+    public int UsbVendorId { get; init; }
+    public bool IsPopuPiano => MidiIdentity.IsPopuPiano(Name) && (Type != ConnectionType.Usb || UsbVendorId is 0 or 0x2CF9);
 }
 public record DeviceSnapshot(bool BluetoothConnected, IReadOnlyList<MidiDestination> Destinations);
 
@@ -68,6 +70,7 @@ public sealed class ConnectionController(IMidiCli? cli, IDeviceDiscovery discove
     private string observedDevice = "";
     public bool Ready { get; private set; }
     public MidiDestination? Endpoint { get; private set; }
+    public bool CanLight => Ready && Endpoint?.IsPopuPiano == true;
     public event Action<string>? LightingActivity;
     public event Action<MidiDestination, IReadOnlyList<byte[]>>? SendingTo;
     public MidiDevice? Device { get; set; } = settings.BluetoothDeviceId.Length > 0
@@ -140,7 +143,7 @@ public sealed class ConnectionController(IMidiCli? cli, IDeviceDiscovery discove
                 if (snapshot.BluetoothConnected && endpoint != null) return;
                 await Task.Delay(500, token);
             }
-            if (!snapshot.BluetoothConnected) throw new InvalidOperationException("PopuPiano is disconnected from Bluetooth. Turn on the keyboard and try again.");
+            if (!snapshot.BluetoothConnected) throw new InvalidOperationException("The keyboard is disconnected from Bluetooth. Turn it on and try again.");
             throw new InvalidOperationException("Bluetooth is connected. The group 1 MIDI output endpoint is missing. Check Windows MIDI Services and refresh the device list.");
         }
         finally { operations.Release(); }
@@ -152,13 +155,13 @@ public sealed class ConnectionController(IMidiCli? cli, IDeviceDiscovery discove
         try
         {
             Ready = false;
+            Endpoint = null;
             if (observedDevice != Device?.Key)
             {
                 observedDevice = Device?.Key ?? ""; wasConnected = false; automaticAttempted = false;
             }
             if (Device == null)
             {
-                Endpoint = null;
                 nativeMidi?.ReleaseBluetoothOutput();
                 return false;
             }
@@ -170,7 +173,7 @@ public sealed class ConnectionController(IMidiCli? cli, IDeviceDiscovery discove
             {
                 wasConnected = true;
                 SaveEndpoint();
-                if (settings.AutoLightsOff && !automaticAttempted)
+                if (CanLight && settings.AutoLightsOff && !automaticAttempted)
                 {
                     automaticAttempted = true; // Retry only on a new connection or explicit user action.
                     await SendCoreAsync([PopuPianoLighting.AllOff()], token);
@@ -193,7 +196,6 @@ public sealed class ConnectionController(IMidiCli? cli, IDeviceDiscovery discove
     private async Task SendCoreAsync(IEnumerable<byte[]> messages, CancellationToken token)
     {
         var frames = messages.ToArray();
-        foreach (var frame in frames) LightingActivity?.Invoke("SysEx TX requested: " + PopuPianoLighting.Hex(frame));
         try
         {
             await SendFramesAsync(frames, token);
@@ -213,7 +215,11 @@ public sealed class ConnectionController(IMidiCli? cli, IDeviceDiscovery discove
         if (!snapshot.BluetoothConnected) throw new InvalidOperationException("The keyboard is disconnected. The lighting command was not sent.");
         Endpoint = ResolveCurrent(snapshot.Destinations)
             ?? throw new InvalidOperationException("No PopuPiano MIDI output endpoint found. Refresh the device list.");
+        // A saved name or a prior poll does not identify the output currently behind this ID.
+        if (!Endpoint.IsPopuPiano)
+            throw new InvalidOperationException("Lighting is only available on a recognized PopuPiano output.");
         SaveEndpoint();
+        foreach (var frame in messages) LightingActivity?.Invoke("SysEx TX requested: " + PopuPianoLighting.Hex(frame));
         SendingTo?.Invoke(Endpoint, messages);
         if (cli == null || Device?.IsWindowsBluetooth == true)
         {
@@ -223,7 +229,8 @@ public sealed class ConnectionController(IMidiCli? cli, IDeviceDiscovery discove
         }
         else await SendFileAsync(cli, Endpoint.Id, messages, token);
         var after = await InspectCurrentAsync(token);
-        if (!after.BluetoothConnected || ResolveCurrent(after.Destinations)?.Id != Endpoint.Id)
+        var current = ResolveCurrent(after.Destinations);
+        if (!after.BluetoothConnected || current?.Id != Endpoint.Id || !current.IsPopuPiano)
         { Ready = false; throw new InvalidOperationException("Connection lost during transmission. Device receipt could not be confirmed."); }
         Ready = true;
     }

@@ -79,11 +79,37 @@
   <div class="panel-dialog__fields">
     <label class="field">
       <span class="field__label">Key range</span>
-      <select class="field__select" id="score-range" aria-label="Key range">
-        <option value="extended" selected>With ExtraPiano (53 keys)</option>
-        <option value="main">PopuPiano (29 keys)</option>
-      </select>
+      <select class="field__select" id="score-range" aria-label="Key range"></select>
     </label>
+    <div id="custom-range" class="panel-dialog__row" hidden>
+      <label class="field">Lowest note<select class="field__select" id="range-low"></select></label>
+      <label class="field">Highest note<select class="field__select" id="range-high"></select></label>
+    </div>
+    <details id="midi-settings">
+      <summary>MIDI &amp; sound</summary>
+      <div class="panel-dialog__fields">
+        <label class="field">Sound source
+          <select class="field__select" id="sound-source" aria-label="Sound source">
+            <option value="browser">Browser Audio</option>
+            <option value="midi">MIDI Output</option>
+            <option value="silent">Silent</option>
+          </select>
+        </label>
+        <p id="midi-sound-hint" class="sheet-music__message" hidden>Choose a MIDI output below the keyboard. Only virtual keys, the virtual pedal and playback are sent.</p>
+        <div class="panel-dialog__row">
+          <label class="field">Input channel<select class="field__select" id="receive-channel"></select></label>
+          <label class="field">Send channel<select class="field__select" id="send-channel"></select></label>
+        </div>
+        <label class="field">Separate pedal input<select class="field__select" id="pedal-input"></select></label>
+        <label class="field" id="pedal-routing" hidden>Apply pedal to<select class="field__select" id="pedal-channel"></select></label>
+        <label class="sheet-music__option">
+          <input type="checkbox" id="space-sustain" checked>
+          Hold Space for sustain
+        </label>
+        <button type="button" id="calibrate" class="button button--secondary button--small" disabled>Calibrate with MIDI</button>
+        <p id="calibration-status" class="sheet-music__message" role="status" hidden></p>
+      </div>
+    </details>
     <label class="sheet-music__option">
       <input type="checkbox" id="show-chords-scales">
       Show chords and scales

@@ -1,13 +1,14 @@
 # PopuConnect
 
-Tools for the PopuPiano MIDI keyboard.
+Tools for MIDI keyboards and controllers, with dedicated PopuPiano lighting and Bluetooth support.
 
 | Directory | Purpose |
 | --- | --- |
 | [apps/desktop](apps/desktop/README.md) | C# / WinForms application for USB and Bluetooth MIDI, lighting, diagnostics, and battery checks. |
-| [apps/web](apps/web/README.md) | Sampled piano, MusicXML practice, and PopuPiano input and lighting over Web MIDI or direct Bluetooth. Static build for GitHub Pages. |
+| [apps/web](apps/web/README.md) | Sampled piano, sustain, MIDI output, MusicXML practice and direct Bluetooth. Static build for GitHub Pages. |
 | [docs/protocols](docs/protocols/README.md) | Verified SysEx commands and lighting behavior. |
 | [docs/research](docs/research/README.md) | Reference documentation and third-party sources. |
+| [MIDI setup and hardware checklist](docs/midi.md) | Connect keyboards and pedals, configure ranges and channels, and set up Yamaha PSR-S650. |
 | [tests/fixtures](tests/fixtures/README.md) | Shared MIDI test data. |
 
 ## Build

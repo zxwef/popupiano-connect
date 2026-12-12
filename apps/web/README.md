@@ -1,6 +1,6 @@
 # PopuConnect Web
 
-A static application built with Vanilla TypeScript, Vite, and BEM CSS. Play the C3–E5 virtual keyboard with Web Audio or use the computer keys `A W S E D F T G Y H U J K` in the selected octave. To explore chords, inversions, and scales, turn on **Show chords and scales** in **Settings**. The browser remembers your choice.
+A static application built with Vanilla TypeScript, Vite, and BEM CSS. Play the virtual keyboard through Web Audio or an external MIDI instrument. You can also use the computer keys `A W S E D F T G Y H U J K` in the selected octave. To explore chords, inversions, and scales, turn on **Show chords and scales** in **Settings**. The browser remembers your choice.
 
 The PopuMusic developer site is a reference for workflows. [PopuPiano developer site](https://developer.popumusic.com/) · [PopuPiano protocols](../../docs/protocols/README.md)
 
@@ -15,11 +15,13 @@ npm.cmd run test
 npm.cmd run dev
 ```
 
-Tests cover intervals, inversions, MIDI Note On and Off, multicolor palettes, SysEx ordering, and compatibility with the shared lights-off fixtures in `tests/fixtures`.
+Tests cover MIDI messages, channels, sustain, keyboard ranges, intervals, inversions, palettes, SysEx ordering and shared lights-off fixtures. The browser suite uses mock MIDI devices.
 
-## Connect PopuPiano
+## Connect a MIDI device
 
-Open the site over HTTPS or on localhost in a browser with Web MIDI. Connect PopuPiano to the computer running the browser. Select **Connect MIDI**, allow SysEx access, and choose the input and output ports if multiple ports are available. The input plays notes at their MIDI velocity and highlights held keys on screen. Select **No MIDI input** to disable incoming notes. If the browser lists a custom port name, restore its original PopuPiano name in your MIDI settings. [Web MIDI API](https://www.w3.org/TR/webmidi/)
+Use HTTPS or localhost in a browser with Web MIDI. Click **Connect MIDI** and choose the input and output independently. To control PopuPiano lights, select the matching output and click **Enable PopuPiano lights**. Only this extra action requests Web MIDI SysEx permission.
+
+In **Settings → MIDI & sound**, choose Browser Audio, MIDI Output or Silent. Set channels and an optional second input for a sustain pedal. Hold **Space** or the **Sustain** button to sustain live notes. Select a key range or calibrate by pressing the two outer keys. See [MIDI setup and hardware checks](../../docs/midi.md) for details, including the Yamaha PSR-S650 USB connection.
 
 For a direct wireless connection, turn on the keyboard and Bluetooth on the computer. Open the site in Chrome or Edge on Windows, select **Connect Bluetooth**, and choose PopuPiano in the browser picker. The app reads notes from both keyboard modules through the standard BLE MIDI service. A writable device named PopuPiano also accepts lighting commands. If another app holds the keyboard, close that connection and try again. **Disconnect Bluetooth** returns to the previously selected system MIDI ports. After a wireless dropout, select **Connect Bluetooth** again. [Web Bluetooth](https://developer.chrome.com/docs/capabilities/bluetooth)
 
@@ -40,7 +42,7 @@ Click **Load MusicXML** and choose or drop a local partwise `.musicxml`, `.xml`,
 
 Plain XML files use UTF-8 and can be up to 5 MiB. MXL archives can be up to 1 MiB. The browser stops unpacking the score or container manifest if its entry exceeds 5 MiB. The browser stores the latest successfully opened file on this device and opens it again after a reload. It remembers each file's position, part, staff, key range, view, zoom, and learning hints. **Remove score** clears the file that opens automatically. Your settings are available when you choose that file again.
 
-Open **Settings** to select a part and staff and start practice. The virtual piano, computer keyboard, and selected PopuPiano input all work in practice. Play chord tones in any order. Rests and tie continuations pass automatically. Practice details, repeat, and pause are in **Settings**.
+Open **Settings** to select a part and staff and start practice. The virtual piano, computer keyboard, and selected MIDI input all work in practice. Play chord tones in any order. Rests and tie continuations pass automatically. Practice details, repeat, and pause are in **Settings**.
 
 Enable **Settings → Practice → Check rhythm** to compare attacks with the score tempo at the selected playback speed. The first correct note sets the start time. Each subsequent position shows how early or late you played, with a 100 ms tolerance. For a chord, timing uses the first correct tone. Rests and tempo changes are included. Pausing, moving the cursor or changing the staff resets the clock. Timing feedback leaves pitch-based advancement available throughout the exercise.
 

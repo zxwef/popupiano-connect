@@ -1,12 +1,22 @@
 # PopuConnect Desktop
 
-A WinForms utility for connecting PopuPiano over USB or Bluetooth MIDI and controlling the lights on its 29-key main module (C3–E5). The self-contained Windows x64 executable runs without a separate .NET installation.
+A WinForms utility for monitoring Windows MIDI inputs, testing MIDI outputs, and managing USB and Bluetooth connections. PopuPiano lighting and battery diagnostics are available for recognized keyboards. The self-contained Windows x64 executable runs without a separate .NET installation.
 
 ## Requirements
 
 - USB uses the Windows MIDI API when Windows exposes a USB MIDI output for the keyboard. Use a USB cable that supports data.
 - Bluetooth lighting works without `midi.exe` when Windows exposes a MIDI output for the paired keyboard. For CLI-managed connections, use Windows 11 25H2 or later, the `MidiSrv` service, the Bluetooth LE MIDI transport, and Microsoft's tools. Manual BLE battery checks use Windows GATT and work without the CLI. [Windows MIDI Services Tools](https://github.com/microsoft/MIDI/releases)
 - At startup, PopuConnect looks up `midi.exe` from the installer's `MidiConsole` registry entry, then in `%ProgramFiles%\Windows MIDI Services\Tools` and `PATH`. CLI mode requires `enumerate endpoints --show-endpoint-id` and `sysex send-file`. Bluetooth also requires `bluetooth connect` and `bluetooth customize --keep-when-offline`.
+
+## Standard MIDI ports
+
+Open **MIDI ports…** to see all enabled MIDI inputs and outputs exposed by the Windows MIDI API, including virtual ports and devices with just one direction. This dialog works independently of `midi.exe` and the main window's saved connection.
+
+1. Select **MIDI input** and click **Monitor**. Play a note or press a pedal. The monitor shows the last note or control change, its channel, velocity or value, the number of held and sustained notes, and the channels with sustain active. CC64 values 64–127 engage sustain. Values 0–63 release it. Note On with zero velocity counts as Note Off.
+2. Select **Stop** before switching to another input. A standalone MIDI pedal can be monitored on its own. Closing the dialog or unplugging the input releases it and clears the monitor. When the same ID returns, click **Monitor** again. The dialog remembers selections until you close it.
+3. Optionally select **MIDI output**, set a channel from 1 to 16, and click **Play C4**. This sends Note On for note 60 at velocity 80, followed by Note Off after 400 ms. Closing the dialog during playback requests Note Off before releasing the output. Choose a synthesizer or sound module to hear the note. A controller without a sound generator can remain silent.
+
+The monitor never forwards incoming events to an output. It displays the pedal state and tracks notes without creating audio. Use [PopuConnect Web](../web/README.md) to play the sampled piano, combine a keyboard and a separate pedal, or practice with MusicXML.
 
 ## Launch and connect
 
@@ -44,6 +54,8 @@ The app checks the relevant commands with `--help` before connecting. Bluetooth-
 Windows MIDI Services manages reconnection after the window closes. MIDI availability in FL Studio depends on the system service and the DAW's MIDI API. Use the DAW and its MIDI routing tools to configure note input.
 
 ## Lighting
+
+The main window checks the current output before each automatic or manual lighting command. Its name must identify a PopuPiano, and any USB vendor ID reported by Windows MIDI Services must match the known vendor. Saved names and manual IDs alone cannot authorize lighting. Renamed or unrecognized ports may only support standard MIDI in the app. Avoid giving an unrelated port a PopuPiano name, particularly when Windows supplies no vendor ID.
 
 - **Turn off lights** sends two SysEx frames to the same output. The frame starting with `F0 03 20 1D` turns off the main module's 29 keys. The frame starting with `F0 04 20 18` turns off ExtraPiano's 24 keys.
 - **Choose color…** opens the color dialog. **Apply to all keys** sends the palette frame `F0 03 1E 01 01 R G B F7` and assigns slot 1 to every main-module key. Color components are converted from 0–255 to 0–127, rounding halves up.
@@ -99,6 +111,12 @@ The smoke test launches the published EXE in an interactive Windows session with
 Automated tests cover SysEx formats, boundary values, endpoint selection, settings compatibility, CLI failures and timeouts, cancellation, send ordering, temporary file cleanup, reconnects, USB and Bluetooth preference, battery result interpretation, USB device matching, and report redaction.
 
 On Windows 11 with a PopuPiano, verify USB and Bluetooth discovery, automatic USB preference, the fallback to Bluetooth on unplug, manual selection, lights-off on both connections, and FL Studio notes after closing the window. Include reconnects, a disabled Bluetooth radio, disconnects during sending, and multiple similar devices. To verify lights-off over USB, check the main module's 29 keys and ExtraPiano's 24 keys separately.
+
+### Standard MIDI hardware checks
+
+- Connect a Yamaha PSR-S650 via USB TO HOST and verify that Windows exposes the ports. See the [MIDI setup guide](../../docs/midi.md) for driver information. Select the Yamaha in **MIDI ports…**, monitor note velocities and CC64 with a pedal connected to the instrument, then test **Play C4** on the receiving channel.
+- While monitoring, hold a chord, press the pedal, release the keys, and release the pedal. Confirm the held and sustained counts return to zero. Repeat with one key still down. Disconnect the input and reconnect it. Confirm the same port is selected and the previous notes are cleared.
+- Check an input-only controller or pedal and an output-only synthesizer independently. Monitoring should never trigger a test note. Confirm that a generic output receives no PopuPiano SysEx even with automatic lights-off enabled for a previously selected PopuPiano.
 
 ## References
 

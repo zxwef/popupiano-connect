@@ -597,7 +597,7 @@ test('practices with computer keys and clicks, skips rests, and supports the con
   await page.keyboard.press('KeyS');
   await page.keyboard.press('KeyS');
   await expect(notes).toContainText('Unavailable: A6');
-  await expect(status).toContainText('outside both keyboard ranges');
+  await expect(status).toContainText('outside the selected key range');
   await practiceAction(page, 'Pause practice');
   await expect(status).toHaveText('Practice paused.');
   await page.getByRole('button', { name: 'First notes' }).click();
@@ -720,7 +720,7 @@ test('uses the selected MIDI ports, ignores duplicate Note On, and clears only t
       },
     }]));
     const access = { inputs, outputs, onstatechange: null };
-    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => Object.assign(access, { sysexEnabled: true }) });
     window.mockMidi = {
       frames,
       failNextOpen() { failNextOpen = true; },
@@ -843,7 +843,7 @@ test('clears ExtraPiano scales and mixed practice chords on range, output, and p
         sessionStorage.setItem('test.allFrames', JSON.stringify([...all, entry]));
       },
     }]));
-    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({ inputs: new Map(), outputs }) });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({ sysexEnabled: true, inputs: new Map(), outputs }) });
   });
   const mainOff = [0xf0, 3, 0x20, 29];
   const extraOff = [0xf0, 4, 0x20, 24];

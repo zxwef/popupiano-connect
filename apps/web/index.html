@@ -134,6 +134,7 @@
             </div>
             <div class="keyboard__footer">
               <span class="keyboard__legend"><span aria-hidden="true"></span>Pattern notes</span>
+              <button type="button" class="keyboard__pedal" id="sustain" aria-pressed="false">Sustain</button>
               <label class="keyboard__shortcuts">
                 Computer keys <kbd>A–K</kbd>
                 <select class="keyboard__octave" id="computer-octave" aria-label="Computer keyboard octave">
@@ -144,20 +145,22 @@
             </div>
           </section>
 
+          <p class="composer__status" id="midi-warning" role="status" hidden></p>
+          <div class="lights__ports" id="midi-ports" hidden>
+            <label class="field" id="input-field" hidden>
+              <span class="field__label">MIDI input</span>
+              <select class="field__select" id="input"></select>
+            </label>
+            <label class="field" id="output-field" hidden>
+              <span class="field__label">MIDI output</span>
+              <select class="field__select" id="output"></select>
+            </label>
+            <button type="button" class="button button--secondary button--small" id="allow-lights" hidden>Enable PopuPiano lights</button>
+          </div>
           <section class="lights" aria-labelledby="lights-title">
             <div class="lights__heading">
               <h2 class="lights__title" id="lights-title">PopuPiano Lighting</h2>
               <p class="lights__hint" id="lights-hint">Connect PopuPiano to apply the pattern to its keys.</p>
-            </div>
-            <div class="lights__ports" id="midi-ports" hidden>
-              <label class="field" id="output-field" hidden>
-                <span class="field__label">MIDI output</span>
-                <select class="field__select" id="output"></select>
-              </label>
-              <label class="field" id="input-field" hidden>
-                <span class="field__label">MIDI input</span>
-                <select class="field__select" id="input"></select>
-              </label>
             </div>
             <div class="lights__controls">
               <fieldset class="palette">

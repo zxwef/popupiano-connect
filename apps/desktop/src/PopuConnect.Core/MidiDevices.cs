@@ -5,6 +5,15 @@ namespace PopuConnect.Core;
 public enum ConnectionType { Unknown, Bluetooth, Usb }
 public enum ConnectionPreference { Automatic, Bluetooth, Usb }
 
+public static partial class MidiIdentity
+{
+    // Windows may prepend a duplicate-device number or append a port suffix.
+    public static bool IsPopuPiano(string name) => PopuPianoName().IsMatch(name);
+
+    [GeneratedRegex(@"^\s*(?:\d+\s*-\s*)?Popu[\s_-]*Piano(?:$|[\s_()#-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PopuPianoName();
+}
+
 public static class TransportIdentity
 {
     public static ConnectionType Classify(string transportCode, string driverInterfaceId, int usbVendorId)

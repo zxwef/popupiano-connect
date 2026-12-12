@@ -22,6 +22,7 @@ public sealed partial class MainForm : Form
     private readonly Button off;
     private readonly Button apply;
     private readonly Button color;
+    private readonly Button checkBattery;
     private readonly System.Windows.Forms.Timer monitor = new() { Interval = 2000 };
     private readonly TextBox bluetoothId = new() { Width = 500, PlaceholderText = "Bluetooth ID from midi bluetooth list" };
     private readonly TextBox endpointId = new() { Width = 500, PlaceholderText = "Exact MIDI endpoint ID (if ambiguous)" };
@@ -62,7 +63,13 @@ public sealed partial class MainForm : Form
         connectLayout.Controls.Add(devices); connectLayout.Controls.Add(connection);
         var connect = ActionButton("Connect / Retry", ConnectAsync);
         var refresh = ActionButton("Refresh devices", RefreshAsync);
-        connectLayout.Controls.Add(Row(connect, refresh));
+        var midiPorts = new Button { Text = "MIDI ports…", AutoSize = true, Padding = new(6, 2, 6, 2) };
+        midiPorts.Click += (_, _) =>
+        {
+            using var dialog = new WindowsMidiForm();
+            dialog.ShowDialog(this);
+        };
+        connectLayout.Controls.Add(Row(connect, refresh, midiPorts));
         autoConnect.Checked = settings.AutoConnect;
         connectLayout.Controls.Add(autoConnect);
         preferUsb.Checked = settings.ConnectionPreference == ConnectionPreference.Automatic;
@@ -97,7 +104,8 @@ public sealed partial class MainForm : Form
         batterySource.Items.AddRange(["Follow MIDI connection", "USB", "Bluetooth (BLE)"]);
         batterySource.SelectedIndex = 0;
         batterySource.SelectedIndexChanged += (_, _) => batteryStatus.Text = "Select Check battery to read the chosen source.";
-        batteryLayout.Controls.Add(Row(batterySource, ActionButton("Check battery", CheckBatteryAsync)));
+        checkBattery = ActionButton("Check battery", CheckBatteryAsync);
+        batteryLayout.Controls.Add(Row(batterySource, checkBattery));
         batteryLayout.Controls.Add(batteryStatus);
         root.Controls.Add(batteryBox, 0, 2);
         root.Controls.Add(status, 0, 3);
@@ -191,7 +199,7 @@ public sealed partial class MainForm : Form
         };
         monitor.Tick += async (_, _) =>
         {
-            if (!busy && initialized && canMonitor && !devices.DroppedDown && !batterySource.DroppedDown) await RunAsync(async () =>
+            if (Enabled && !busy && initialized && canMonitor && !devices.DroppedDown && !batterySource.DroppedDown) await RunAsync(async () =>
             {
                 await UpdateDeviceListAsync(false);
                 await PollAsync();
@@ -278,9 +286,9 @@ public sealed partial class MainForm : Form
         status.Text = "Looking for USB and Bluetooth MIDI devices…";
         await UpdateDeviceListAsync(true);
         canMonitor = true;
-        status.Text = controller.Device == null ? "Select your PopuPiano or enter its IDs in Diagnostics." : "Device list refreshed.";
+        status.Text = controller.Device == null ? "Select a device or open MIDI ports for standard MIDI input and output." : "Device list refreshed.";
         if (cli == null && controller.Device == null)
-            status.Text = "Select your PopuPiano. For Bluetooth, pair it in Windows first.";
+            status.Text = "Open MIDI ports for standard MIDI input and output. For Bluetooth, pair in Windows first.";
         await PollAsync();
     }
     private async Task UpdateDeviceListAsync(bool scanBluetooth)
@@ -347,7 +355,7 @@ public sealed partial class MainForm : Form
             throw new InvalidOperationException("Select a keyboard from the list first.");
         await controller.CheckEnvironmentAsync(lifetime.Token, includeBluetooth: selected.Type == ConnectionType.Bluetooth && !selected.IsWindowsBluetooth);
         canMonitor = true;
-        status.Text = "Connecting to PopuPiano…";
+        status.Text = "Connecting to the MIDI device…";
         await controller.ConnectAsync(lifetime.Token);
         status.Text = selected.IsWindowsBluetooth ? "Windows opened the Bluetooth MIDI output."
             : selected.Type == ConnectionType.Usb ? "USB MIDI is available in Windows." : "Bluetooth MIDI connected.";
@@ -365,6 +373,8 @@ public sealed partial class MainForm : Form
                 ? "Windows MIDI · select a keyboard" : "Windows MIDI · no USB or Bluetooth outputs found";
         if (controller.Device is { Type: ConnectionType.Usb, Available: true, SupportsOutput: false })
             connection.Text = "USB MIDI found · group 1 output unavailable";
+        if (controller.Ready && !controller.CanLight)
+            connection.Text = $"{type} MIDI · standard output · open MIDI ports to test";
         if (sent) status.Text = "Command sent.";
         UpdateLighting();
     }
@@ -405,7 +415,8 @@ public sealed partial class MainForm : Form
         var endpoint = EndpointSelection.Resolve(id, preferred, snapshot.Destinations);
         if (preferred.Length > 0 && endpoint?.Id.Equals(preferred, StringComparison.OrdinalIgnoreCase) != true)
             throw new InvalidOperationException("The endpoint does not match this keyboard's Bluetooth ID and group 1.");
-        SelectDevice(new("PopuPiano", ConnectionType.Bluetooth, BluetoothDeviceId: id)); settings.MidiEndpointId = endpoint?.Id ?? "";
+        SelectDevice(new(endpoint?.Name ?? "Bluetooth MIDI", ConnectionType.Bluetooth, BluetoothDeviceId: id));
+        settings.MidiEndpointId = endpoint?.Id ?? "";
         store.Save(settings);
         canMonitor = true;
         status.Text = "IDs validated and saved. Select Connect / Retry.";
@@ -428,8 +439,10 @@ public sealed partial class MainForm : Form
     }
     private void UpdateLighting()
     {
-        off.Enabled = apply.Enabled = !busy && controller.Ready;
-        batterySource.Enabled = !busy;
+        off.Enabled = apply.Enabled = color.Enabled = autoOff.Enabled = !busy && controller.CanLight;
+        var generic = controller.Device != null && !(controller.Endpoint?.IsPopuPiano ?? MidiIdentity.IsPopuPiano(controller.Device.Name));
+        batterySource.Enabled = checkBattery.Enabled = !busy && !generic;
+        captureButton.Enabled = !busy && (!generic || usbCapture?.IsRecording == true);
         export.Enabled = !busy && (hasSnapshot || usbCapture != null);
     }
     private void Log(string text)

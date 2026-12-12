@@ -1,5 +1,6 @@
 import type { OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
-import { extraPianoNotes, mainPianoNotes, type LightingOutput } from '../lighting';
+import { mountKeyboardRange } from '../keyboard-range';
+import { extraPianoNotes, type LightingOutput } from '../lighting';
 import { noteName } from '../music';
 import { applyPreference, rememberPreference } from '../preferences';
 import { matchNote } from './practice';
@@ -15,7 +16,7 @@ import './sheet-music.css';
 
 export function mountSheetMusic(
   pianoKeys: ReadonlyMap<number, HTMLButtonElement>,
-  setKeyboardRange: (extended: boolean) => void,
+  setKeyboardRange: (notes: readonly number[]) => void,
   restorePattern: () => void,
   selectedOutput: () => LightingOutput | undefined,
 ) {
@@ -74,7 +75,6 @@ export function mountSheetMusic(
   let display: OpenSheetMusicDisplay | undefined;
   let scoreId: string | undefined;
   const restoreDefaults = [
-    rememberPreference('keyRange', controls.range, () => !scoreId),
     rememberPreference('checkRhythm', controls.checkRhythm, () => !scoreId),
     rememberPreference('scoreView', controls.layout, () => !scoreId),
     rememberPreference('scoreZoom', controls.zoom, () => !scoreId),
@@ -94,7 +94,8 @@ export function mountSheetMusic(
   let practice: 'idle' | 'active' | 'paused' | 'finished' = 'idle';
   let current = { midi: [] as number[], unsupported: false };
   let rhythmOriginMs: number | undefined;
-  let playableNotes = new Set(mainPianoNotes);
+  const range = mountKeyboardRange(controls.range, () => selectionChanged(controls.range));
+  let playableNotes = new Set<number>();
   const matched = new Set<number>();
   let assessment = new PracticeAssessment();
   const results = document.querySelector<HTMLElement>('#practice-results')!;
@@ -120,19 +121,15 @@ export function mountSheetMusic(
   });
 
   function updateLightingStatus(): void {
-    const output = selectedOutput();
-    let message = lightingError;
-    if (!message && practice === 'active' && controls.learningHints.checked && !output) {
-      message = 'Select a PopuPiano MIDI output to use practice lights.';
-    }
-    controls.lightsStatus.hidden = !message;
-    controls.lightsStatus.textContent = message;
+    controls.lightsStatus.hidden = !lightingError;
+    controls.lightsStatus.textContent = lightingError;
   }
 
   function outputChanged(outputs?: readonly LightingOutput[]): Promise<boolean> {
     const sendHints = practice === 'active' && !controls.panel.hidden && controls.learningHints.checked;
     const notes = sendHints ? current.midi.filter(note => playableNotes.has(note)) : [];
-    const flushed = updateLights(selectedOutput(), notes, !display, controls.range.value === 'extended', outputs);
+    const extended = extraPianoNotes.some(note => playableNotes.has(note));
+    const flushed = updateLights(selectedOutput(), notes, !display, extended, outputs);
     updateLightingStatus();
     return flushed;
   }
@@ -175,9 +172,9 @@ export function mountSheetMusic(
   }
 
   function updateKeyboard(): void {
-    const extended = controls.range.value === 'extended';
-    playableNotes = new Set(extended ? [...mainPianoNotes, ...extraPianoNotes] : mainPianoNotes);
-    setKeyboardRange(extended);
+    const notes = range.notes();
+    playableNotes = new Set(notes);
+    setKeyboardRange(notes);
   }
 
   function setFileStatus(message: string, error = false): void {
@@ -330,8 +327,9 @@ export function mountSheetMusic(
     else if (practice !== 'active') setPracticeStatus('');
     else if (unavailable.length) {
       const canUseExtension = unavailable.every(note => extraPianoNotes.includes(note));
-      const rangeHint = canUseExtension ? 'Select With ExtraPiano (53 keys) to play these notes. '
-        : 'These notes are outside both keyboard ranges. ';
+      const rangeHint = canUseExtension && controls.range.value === 'main'
+        ? 'Select With ExtraPiano (53 keys) to play these notes. '
+        : 'These notes are outside the selected key range. ';
       setPracticeStatus(rangeHint + skip, false, true);
     }
     else if (!current.midi.length) setPracticeStatus(skip, false, true);
@@ -376,7 +374,7 @@ export function mountSheetMusic(
   function saveSettings(): void {
     if (!scoreId) return;
     writeScoreSettings(scoreId, {
-      keyRange: controls.range.value,
+      keyRange: range.scoreRange(),
       checkRhythm: controls.checkRhythm.checked,
       scoreView: controls.layout.value,
       scoreZoom: controls.zoom.value,
@@ -392,6 +390,7 @@ export function mountSheetMusic(
   }
 
   function restoreSettings(settings: ReturnType<typeof readScoreSettings>): void {
+    range.loadScore(settings?.keyRange);
     controls.speed.value = '1';
     controls.loop.checked = settings?.loopBars === true;
     const lastBar = controls.loopThrough.length - 1;
@@ -401,7 +400,6 @@ export function mountSheetMusic(
     controls.loopThrough.selectedIndex = Number.isInteger(last) && last >= controls.loopFrom.selectedIndex && last <= lastBar ? last : lastBar;
     if (settings) {
       applyPreference(controls.speed, settings.playbackSpeed);
-      applyPreference(controls.range, settings.keyRange);
       applyPreference(controls.checkRhythm, settings.checkRhythm);
       applyPreference(controls.layout, settings.scoreView);
       applyPreference(controls.zoom, settings.scoreZoom);
@@ -493,6 +491,7 @@ export function mountSheetMusic(
     if (controls.fullScore.open) controls.fullScore.close();
     restoreInlineScore();
     if (scoreId) {
+      range.closeScore();
       for (const restore of restoreDefaults) restore();
       updateKeyboard();
     }
@@ -809,25 +808,27 @@ export function mountSheetMusic(
     renderScore();
   });
   controls.layout.addEventListener('change', () => showPosition());
-  for (const field of [controls.part, controls.staff, controls.range]) {
-    field.addEventListener('change', () => {
-      resetRhythm();
-      if (field === controls.part) updateStaves();
-      if (field === controls.range) updateKeyboard();
-      if (!display) {
-        if (field === controls.range) {
-          restorePattern();
-          outputChanged();
-        }
-        return;
+  function selectionChanged(field: HTMLSelectElement): void {
+    resetRhythm();
+    if (field === controls.part) updateStaves();
+    if (field === controls.range) updateKeyboard();
+    if (!display) {
+      if (field === controls.range) {
+        restorePattern();
+        outputChanged();
       }
-      assessment = new PracticeAssessment();
-      if (practice === 'finished') practice = 'idle';
-      matched.clear();
-      updateRangeWarning();
-      if (practice === 'active') skipEmptyPositions();
-      showPosition();
-    });
+      return;
+    }
+    assessment = new PracticeAssessment();
+    if (practice === 'finished') practice = 'idle';
+    matched.clear();
+    updateRangeWarning();
+    if (practice === 'active') skipEmptyPositions();
+    showPosition();
+  }
+
+  for (const field of [controls.part, controls.staff]) {
+    field.addEventListener('change', () => selectionChanged(field));
   }
   controls.practice.addEventListener('click', () => {
     if (!display) return;
@@ -871,5 +872,5 @@ export function mountSheetMusic(
     // Local files can still be opened when browser storage is unavailable.
   });
 
-  return { pressNote, outputChanged, applyManualLights, ready };
+  return { pressNote, outputChanged, applyManualLights, ready, range, pausePlayback: () => player?.pause() };
 }

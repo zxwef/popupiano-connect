@@ -59,7 +59,7 @@ export function lightsOffFrames(): number[][] {
 }
 
 export function isPopuPiano(name: string | null | undefined): boolean {
-  return /popu[\s_-]*piano/i.test(name ?? '');
+  return /^\s*(?:\d+\s*-\s*)?(?:USB\s+)?Popu[\s_-]*Piano(?:$|[\s()#_-])/i.test(name ?? '');
 }
 
 export function popuPianoPorts<Port extends MIDIPort>(ports: Iterable<Port>): Port[] {
