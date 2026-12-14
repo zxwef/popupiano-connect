@@ -274,7 +274,7 @@ function configureSound(): void {
   controls.midiWarning.textContent = 'MIDI Output needs a connected output. Select a port or choose Browser Audio in Settings.';
   midiOutput.configure(soundSource === 'midi' ? outputPort : undefined, Number(sendChannel.value));
   sustain.target = pedalChannel.value ? Number(pedalChannel.value) : undefined;
-  controls.sustain.title = spaceSustain.checked ? 'Hold or press Space for sustain' : 'Hold for sustain';
+  controls.sustain.title = spaceSustain.checked ? 'Hold for sustain. Space works when no score is open.' : 'Hold for sustain';
 }
 
 for (const field of [soundSelect, sendChannel, receiveChannel, pedalChannel, spaceSustain]) {
@@ -361,7 +361,7 @@ controls.listen.addEventListener('click', async () => {
   window.setTimeout(() => { controls.listen.disabled = false; }, step ? notes.length * step * 1000 : 400);
 });
 document.addEventListener('keydown', event => {
-  if (event.ctrlKey || event.altKey || event.metaKey || document.querySelector('dialog[open]') ||
+  if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || document.querySelector('dialog[open]') ||
     (event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [contenteditable]'))) return;
   if (event.code === 'Space' && spaceSustain.checked) {
     if (event.target instanceof Element && event.target.closest('button, a, summary, [role="button"], [role="slider"]')) return;
@@ -391,7 +391,7 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const
   controls.sustain.addEventListener(type, event => virtualPedal(String(event.pointerId), false));
 }
 controls.sustain.addEventListener('keydown', event => {
-  if (event.repeat || (event.code === 'Space' && !spaceSustain.checked)) return;
+  if (event.defaultPrevented || event.repeat || (event.code === 'Space' && !spaceSustain.checked)) return;
   if (event.code === 'Space' || event.code === 'Enter') virtualPedal(event.code, true);
 });
 controls.sustain.addEventListener('keyup', event => virtualPedal(event.code, false));

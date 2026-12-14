@@ -21,7 +21,7 @@ Tests cover MIDI messages, channels, sustain, keyboard ranges, intervals, invers
 
 Use HTTPS or localhost in a browser with Web MIDI. Click **Connect MIDI** and choose the input and output independently. To control PopuPiano lights, select the matching output and click **Enable PopuPiano lights**. Only this extra action requests Web MIDI SysEx permission.
 
-In **Settings → MIDI & sound**, choose Browser Audio, MIDI Output or Silent. Set channels and an optional second input for a sustain pedal. Hold **Space** or the **Sustain** button to sustain live notes. Select a key range or calibrate by pressing the two outer keys. See [MIDI setup and hardware checks](../../docs/midi.md) for details, including the Yamaha PSR-S650 USB connection.
+In **Settings → MIDI & sound**, choose Browser Audio, MIDI Output or Silent. Set channels and an optional second input for a sustain pedal. Hold **Space** without a score open or use the **Sustain** button to sustain live notes. Select a key range or calibrate by pressing the two outer keys. See [MIDI setup and hardware checks](../../docs/midi.md) for details, including the Yamaha PSR-S650 USB connection.
 
 For a direct wireless connection, turn on the keyboard and Bluetooth on the computer. Open the site in Chrome or Edge on Windows, select **Connect Bluetooth**, and choose PopuPiano in the browser picker. The app reads notes from both keyboard modules through the standard BLE MIDI service. A writable device named PopuPiano also accepts lighting commands. If another app holds the keyboard, close that connection and try again. **Disconnect Bluetooth** returns to the previously selected system MIDI ports. After a wireless dropout, select **Connect Bluetooth** again. [Web Bluetooth](https://developer.chrome.com/docs/capabilities/bluetooth)
 
@@ -38,7 +38,7 @@ npm.cmd run preview
 
 ## MusicXML and practice
 
-Click **Load MusicXML** and choose or drop a local partwise `.musicxml`, `.xml`, or `.mxl` file. The score appears above the piano on the same page. Click a position on a staff or press **←** and **→** to move between successive note groups. This also works in **Full score preview**. **Bar** jumps to a measure. **Full score preview** opens the entire score in a scrollable dialog. **Settings** offers zoom and a permanent **Full score** view. The default view shows the current line.
+Click **Load MusicXML** and choose or drop a local partwise `.musicxml`, `.xml`, or `.mxl` file. The score appears above the piano on the same page. Click a position on a staff or press **←** and **→** to move between successive note groups. Use **Ctrl+←** and **Ctrl+→** for the adjacent bar, **↑** and **↓** for the start of the adjacent system (a rendered line of music), and **Space** to play or pause. These shortcuts also work in **Full score preview**. Settings, text fields and selectors keep their keyboard controls. **Bar** jumps to a measure. **Full score preview** opens the entire score in a scrollable dialog. **Settings** offers zoom and a permanent **Full score** view. The default view shows the current line.
 
 Plain XML files use UTF-8 and can be up to 5 MiB. MXL archives can be up to 1 MiB. The browser stops unpacking the score or container manifest if its entry exceeds 5 MiB. The browser stores the latest successfully opened file on this device and opens it again after a reload. It remembers each file's position, part, staff, key range, view, zoom, and learning hints. **Remove score** clears the file that opens automatically. Your settings are available when you choose that file again.
 

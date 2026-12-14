@@ -226,6 +226,74 @@ test('renders SVG, follows the cursor and supports note, measure, and zoom navig
   await expect(page.locator('#score-expected')).toHaveText('Expected notes: C4');
 });
 
+test('global shortcuts and toolbar step through bars and rendered systems independently', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 850 });
+  await page.goto('./');
+  const measures = Array.from({ length: 6 }, (_, index) => {
+    const attributes = index === 0 ? '<attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>' : '';
+    const lineBreak = index === 2 || index === 4 ? '<print new-system="yes"/>' : '';
+    const notes = ['C', 'D'].map(step =>
+      '<note><pitch><step>' + step + '</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>').join('');
+    return '<measure number="' + (index + 1) + '">' + lineBreak + attributes + notes + '</measure>';
+  }).join('');
+  const xml = '<score-partwise><part-list><score-part id="p"><part-name>Piano</part-name></score-part></part-list>'
+    + '<part id="p">' + measures + '</part></score-partwise>';
+  await uploadScore(page, { name: 'lines.xml', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  const bar = page.locator('#score-measure');
+  const expected = page.locator('#score-expected');
+  await expect(bar).toBeVisible();
+  await expect(page.locator('#score-previous-bar')).toBeDisabled();
+  await expect(page.locator('#score-previous-system')).toBeDisabled();
+  await page.locator('#open-settings').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(expected).toHaveText('Expected notes: D4');
+  await page.keyboard.press('Control+ArrowRight');
+  await expect(bar).toHaveValue('1');
+  await expect(expected).toHaveText('Expected notes: C4');
+  await page.keyboard.press('Control+ArrowLeft');
+  await expect(bar).toHaveValue('0');
+  await page.locator('#score-next-bar').click();
+  await expect(bar).toHaveValue('1');
+  await page.locator('#score-previous-bar').click();
+  await expect(bar).toHaveValue('0');
+  await page.keyboard.press('ArrowDown');
+  await expect(bar).toHaveValue('2');
+  await page.locator('#score-next-system').click();
+  await expect(bar).toHaveValue('4');
+  await expect(page.locator('#score-next-system')).toBeDisabled();
+  await page.locator('#score-previous-system').click();
+  await expect(bar).toHaveValue('2');
+  await page.locator('#open-full-score').click();
+  await page.keyboard.press('ArrowUp');
+  await expect(bar).toHaveValue('0');
+  await page.keyboard.press('Control+ArrowRight');
+  await expect(bar).toHaveValue('1');
+  await page.keyboard.press('Escape');
+  await openSettings(page);
+  await page.keyboard.press('ArrowDown');
+  await closeSettings(page);
+  await expect(bar).toHaveValue('1');
+});
+
+test('Space toggles score playback once per press even with a focused button', async ({ page }) => {
+  await loadPracticeScore(page);
+  await openSettings(page);
+  await page.getByLabel('Playback speed').selectOption('0.25');
+  await closeSettings(page);
+  await page.locator('#sustain').focus();
+  const play = page.locator('#score-play');
+  await page.keyboard.down('Space');
+  await expect(play).toHaveAccessibleName('Pause playback');
+  await page.keyboard.down('Space');
+  await expect(page.locator('#sustain')).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.up('Space');
+  await expect(play).toHaveAccessibleName('Pause playback');
+  await page.locator('#open-settings').focus();
+  await page.keyboard.press('Space');
+  await expect(play).toHaveAccessibleName('Play score');
+  await expect(page.locator('#app-settings')).toBeHidden();
+});
+
 test('clicking either staff selects one chord and arrows step by score position', async ({ page }) => {
   await loadPracticeScore(page);
   await openSettings(page);

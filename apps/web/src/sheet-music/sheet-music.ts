@@ -55,6 +55,10 @@ export function mountSheetMusic(
     first: document.querySelector<HTMLButtonElement>('#score-first')!,
     previous: document.querySelector<HTMLButtonElement>('#score-previous')!,
     next: document.querySelector<HTMLButtonElement>('#score-next')!,
+    previousBar: document.querySelector<HTMLButtonElement>('#score-previous-bar')!,
+    nextBar: document.querySelector<HTMLButtonElement>('#score-next-bar')!,
+    previousSystem: document.querySelector<HTMLButtonElement>('#score-previous-system')!,
+    nextSystem: document.querySelector<HTMLButtonElement>('#score-next-system')!,
     measureCount: document.querySelector<HTMLSpanElement>('#score-measure-count')!,
     measure: document.querySelector<HTMLSelectElement>('#score-measure')!,
     viewport: document.querySelector<HTMLDivElement>('#score-viewport')!,
@@ -88,6 +92,8 @@ export function mountSheetMusic(
   let noteFlags: ReturnType<typeof readPracticeNoteFlags> = new WeakMap();
   let transpositions = new Map<string, number | null>();
   let positionIndex = 0;
+  const barStarts: number[] = [];
+  const systemStarts: number[] = [];
   let inlineScroll: { left: number; top: number; position: number; width: number } | undefined;
   let drawnWidth = 0;
   let unitInPixels = 0;
@@ -305,6 +311,10 @@ export function mountSheetMusic(
     const measure = positions[positionIndex].measure;
     if (practice === 'active' && player?.state === 'paused') player.seek(positionTimes[positionIndex]);
     controls.measure.value = String(measure);
+    controls.previousBar.disabled = barStarts.length < 2 || positionIndex < barStarts[1];
+    controls.nextBar.disabled = positionIndex >= barStarts.at(-1)!;
+    controls.previousSystem.disabled = systemStarts.length < 2 || positionIndex < systemStarts[1];
+    controls.nextSystem.disabled = positionIndex >= systemStarts.at(-1)!;
     controls.first.disabled = controls.previous.disabled = positionIndex === 0;
     const lastPosition = positionIndex === positions.length - 1;
     controls.next.disabled = lastPosition && practice !== 'active';
@@ -363,7 +373,7 @@ export function mountSheetMusic(
   function showPlaybackState(error?: string): void {
     const state = player?.state ?? 'paused';
     const label = state === 'paused' ? 'Play score' : state === 'loading' ? 'Cancel playback' : 'Pause playback';
-    controls.play.title = label;
+    controls.play.title = label + ' (Space)';
     controls.play.setAttribute('aria-label', label);
     controls.play.toggleAttribute('data-active', state !== 'paused');
     const status = error ?? (state === 'loading' ? 'Loading piano recordings…' : '');
@@ -425,14 +435,37 @@ export function mountSheetMusic(
     updateKeyboard();
   }
 
+  function updateRenderedScore(width: number): void {
+    // OSMD lays out new systems on each resize, zoom change or switch to full preview.
+    drawnWidth = width;
+    barStarts.length = 0;
+    systemStarts.length = 0;
+    let previousSystem;
+    for (let index = 0; index < positions.length; index++) {
+      const measure = positions[index].measure;
+      if (measure === positions[index - 1]?.measure) continue;
+      barStarts.push(index);
+      const system = display!.GraphicSheet.findGraphicalMeasure(measure, 0)?.ParentMusicSystem;
+      if (index === 0 || system !== previousSystem) systemStarts.push(index);
+      previousSystem = system;
+    }
+    seek(positionIndex);
+    showPosition();
+  }
+
+  function stepBetween(starts: readonly number[], direction: -1 | 1): void {
+    let current = 0;
+    while (current + 1 < starts.length && starts[current + 1] <= positionIndex) current++;
+    const target = starts[current + direction];
+    if (target !== undefined) navigate(target, true);
+  }
+
   function renderScore(): void {
     if (!display || controls.panel.hidden || !controls.viewport.clientWidth) return;
     try {
       display.Zoom = Number(controls.zoom.value);
       display.render();
-      drawnWidth = controls.viewport.clientWidth;
-      seek(positionIndex);
-      showPosition();
+      updateRenderedScore(controls.viewport.clientWidth);
     } catch {
       clearScore();
       setFileStatus('Could not display this score. Try another MusicXML file.', true);
@@ -634,9 +667,7 @@ export function mountSheetMusic(
       showPlaybackState();
       updateRangeWarning();
       if (preparedWidth && preparedWidth === controls.viewport.clientWidth) {
-        drawnWidth = preparedWidth;
-        seek(positionIndex);
-        showPosition();
+        updateRenderedScore(preparedWidth);
       } else {
         renderScore();
       }
@@ -797,13 +828,28 @@ export function mountSheetMusic(
   });
 
   document.addEventListener('keydown', event => {
-    if (!display || controls.panel.hidden || controls.upload.open || controls.settings.open) return;
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!display || !drawnWidth || controls.panel.hidden || controls.upload.open || controls.settings.open) return;
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.shiftKey) return;
     if (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable], [role="slider"]')) return;
-    event.preventDefault();
-    navigate(positionIndex + (event.key === 'ArrowLeft' ? -1 : 1));
-  });
+
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      const direction = event.key === 'ArrowLeft' ? -1 : 1;
+      if (event.ctrlKey) stepBetween(barStarts, direction);
+      else navigate(positionIndex + direction);
+    } else if (!event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      stepBetween(systemStarts, event.key === 'ArrowUp' ? -1 : 1);
+    } else if (!event.ctrlKey && event.code === 'Space') {
+      event.preventDefault();
+      if (!event.repeat) controls.play.click();
+    }
+  }, { capture: true });
+
+  controls.previousBar.addEventListener('click', () => stepBetween(barStarts, -1));
+  controls.nextBar.addEventListener('click', () => stepBetween(barStarts, 1));
+  controls.previousSystem.addEventListener('click', () => stepBetween(systemStarts, -1));
+  controls.nextSystem.addEventListener('click', () => stepBetween(systemStarts, 1));
 
   controls.first.addEventListener('click', () => navigate(0));
   controls.previous.addEventListener('click', () => navigate(positionIndex - 1));
@@ -814,7 +860,6 @@ export function mountSheetMusic(
   // A closed native select fires change on each arrow or digit. Let the player finish choosing a bar.
   let browsingBars = false;
   controls.measure.addEventListener('keydown', event => {
-    if (practice !== 'active') return;
     if (event.key === 'Enter' && browsingBars) {
       event.preventDefault();
       controls.viewport.focus({ preventScroll: true });
@@ -826,7 +871,7 @@ export function mountSheetMusic(
   controls.measure.addEventListener('change', () => {
     const measure = Number(controls.measure.value);
     navigate(positions.findIndex(position => position.measure === measure), true);
-    if (practice === 'active' && !browsingBars) controls.viewport.focus({ preventScroll: true });
+    if (!browsingBars) controls.viewport.focus({ preventScroll: true });
   });
   controls.zoom.addEventListener('change', () => {
     if (!scoreId) defaultZoom = Number(controls.zoom.value);

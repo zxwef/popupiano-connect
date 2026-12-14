@@ -38,7 +38,7 @@ Choose **Custom range** to set both endpoints within MIDI 0–127. Alternatively
 
 ### Pedal
 
-Hold **Sustain** or hold **Space** with focus on the page. Release to lift the pedal. The Space shortcut can be disabled. It leaves forms, buttons, dialogs and editable text alone. The button changes color when a pedal is down. Released notes sustained by the pedal have a green mark. Physically held notes and expected practice keys have separate indicators. A sustained note never counts as a new attack.
+Hold **Sustain** at any time. With no score open, you can also hold **Space** with focus on the page. With a score open, **Space** plays or pauses the score. Release to lift the pedal. The Space shortcut can be disabled. It leaves forms, buttons, dialogs and editable text alone. The button changes color when a pedal is down. Released notes sustained by the pedal have a green mark. Physically held notes and expected practice keys have separate indicators. A sustained note never counts as a new attack.
 
 MIDI CC64 values 64–127 press the pedal and 0–63 release it. A keyboard's own pedal acts on its MIDI channel. For a second controller, keep the keyboard selected as **MIDI input**, select **Separate pedal input**, and set **Apply pedal to** to all keyboard channels or a specific channel. CC64 from any channel of this controller is accepted independently of the keyboard's input filter. Notes from the pedal device are ignored. Physical controllers affect incoming keyboard notes locally. The virtual pedal applies to live notes and sends CC64 in MIDI Output mode.
 

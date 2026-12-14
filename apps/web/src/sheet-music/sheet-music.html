@@ -5,7 +5,7 @@
       <p id="score-composer" hidden></p>
     </div>
     <div class="sheet-music__navigation" role="group" aria-label="Score navigation">
-      <button class="button button--primary button--small icon-button" id="score-play" type="button" aria-label="Play score" title="Play score">
+      <button class="button button--primary button--small icon-button" id="score-play" type="button" aria-label="Play score" title="Play score (Space)" aria-keyshortcuts="Space">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <path class="play-icon" d="M4 2.5 13 8l-9 5.5z"/><path class="pause-icon" d="M4 3h3v10H4zm5 0h3v10H9z"/>
         </svg>
@@ -19,11 +19,27 @@
       <button class="button button--secondary button--small icon-button" id="score-next" type="button" aria-label="Next notes" title="Next notes (→)" aria-keyshortcuts="ArrowRight">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
       </button>
-      <label class="sheet-music__measure" title="Jump to a bar">
-        <span>Bar</span>
-        <select class="field__select" id="score-measure" aria-label="Jump to bar" aria-describedby="score-measure-count"></select>
-        <span id="score-measure-count"></span>
-      </label>
+      <div class="sheet-music__step-group" role="group" aria-label="Bar navigation">
+        <button class="button button--secondary button--small icon-button" id="score-previous-bar" type="button" aria-label="Previous bar" aria-keyshortcuts="Control+ArrowLeft" title="Previous bar (Ctrl+←)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 3-5 5 5 5m5-10-5 5 5 5"/></svg>
+        </button>
+        <label class="sheet-music__measure" title="Jump to a bar">
+          <span>Bar</span>
+          <select class="field__select" id="score-measure" aria-label="Jump to bar" aria-describedby="score-measure-count"></select>
+          <span id="score-measure-count"></span>
+        </label>
+        <button class="button button--secondary button--small icon-button" id="score-next-bar" type="button" aria-label="Next bar" aria-keyshortcuts="Control+ArrowRight" title="Next bar (Ctrl+→)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 5 5-5 5m5-10 5 5-5 5"/></svg>
+        </button>
+      </div>
+      <div class="sheet-music__step-group" role="group" aria-label="System navigation">
+        <button class="button button--secondary button--small icon-button" id="score-previous-system" type="button" aria-label="Previous system" aria-keyshortcuts="ArrowUp" title="Previous system (↑)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 14V2m-5 5 5-5 5 5"/></svg>
+        </button>
+        <button class="button button--secondary button--small icon-button" id="score-next-system" type="button" aria-label="Next system" aria-keyshortcuts="ArrowDown" title="Next system (↓)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v12m-5-5 5 5 5-5"/></svg>
+        </button>
+      </div>
       <button class="button button--secondary button--small icon-button" id="open-full-score" type="button" aria-label="Full score preview" title="Full score preview" aria-haspopup="dialog">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6m4 0h3.5V6m0 4v3.5H10m-4 0H2.5V10"/></svg>
       </button>
@@ -104,7 +120,7 @@
         <label class="field" id="pedal-routing" hidden>Apply pedal to<select class="field__select" id="pedal-channel"></select></label>
         <label class="sheet-music__option">
           <input type="checkbox" id="space-sustain" checked>
-          Hold Space for sustain
+          Hold Space for sustain when no score is open
         </label>
         <button type="button" id="calibrate" class="button button--secondary button--small" disabled>Calibrate with MIDI</button>
         <p id="calibration-status" class="sheet-music__message" role="status" hidden></p>
